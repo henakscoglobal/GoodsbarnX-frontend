@@ -292,6 +292,11 @@ function applyRoleNavigation(role) {
     if (navStaff) navStaff.style.display = "flex";
     else console.warn("[GoodsbarnX/auth] #nav-staff missing from index.html.");
   }
+    // Inside loadCurrentUser(), after the navProducts/navStaff checks:
+const navRetail = document.getElementById("nav-retail");
+if (role === "retailer") {
+  if (navRetail) navRetail.style.display = "flex";
+  }
   if (role === "agent") {
     if (navAgent) navAgent.style.display = "flex";
     else console.warn(
