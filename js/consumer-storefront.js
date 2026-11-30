@@ -1,24 +1,11 @@
 // ==========================================================================
 // GoodsbarnX — consumer-storefront.js
-// B2C retailer storefront. Exposes window.openConsumerStorefront(retailerId),
-// which market.js already routes to when a consumer taps "Shop individual units".
-//
-// Scope:
-//   - Renders a retailer's product catalogue inside #storefront-modal.
-//   - Product detail sub-sheet with quantity selector + "Buy now".
-//   - Calls submit_direct_retail_order on purchase.
-//   - Success state; no cart (this is a buy-now flow, not a cart flow).
-//
-// Does NOT:
-//   - Touch B2B storefront logic (storefront.js).
-//   - Touch cart logic (cart.js).
-//   - Touch the demand panel (demand.js).
+// B2C retailer storefront. Exposes window.openConsumerStorefront(retailerId).
 // ==========================================================================
 
 (function () {
   "use strict";
 
-  // ---- helpers --------------------------------------------------------
   function csEsc(v) {
     return String(v == null ? "" : v)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -29,11 +16,9 @@
   function csMoney(v) { return "₦" + csNum(v, 0).toLocaleString(); }
   function csWarn(m) { console.warn("[GoodsbarnX/consumer-storefront] " + m); }
 
-  // ---- state ----------------------------------------------------------
-  let __csCurrent = null; // { retailer, priced: [{ inv, product }] }
-  const __csQty = Object.create(null); // product_id -> qty
+  let __csCurrent = null;
+  const __csQty = Object.create(null);
 
-  // ---- opening --------------------------------------------------------
   async function openConsumerStorefront(retailerId) {
     if (!csUuid(retailerId)) { csWarn("invalid retailer id"); return; }
     if (!currentUser || currentUser.role !== "consumer") {
@@ -51,7 +36,6 @@
     content.innerHTML = '<div class="loading-text">Loading retailer…</div>';
     modal.classList.add("active");
 
-    // Fetch retailer
     const retRes = await sb.from("retailer_profiles")
       .select("id, business_name, location, market, supports_pickup, supports_delivery")
       .eq("id", retailerId)
@@ -63,7 +47,6 @@
     }
     const retailer = retRes.data;
 
-    // Fetch inventory
     const invRes = await sb.from("retailer_inventory")
       .select("id, product_id, unit_price, units_available, pickup_available, delivery_available")
       .eq("retailer_id", retailerId)
@@ -81,7 +64,6 @@
       return;
     }
 
-    // Fetch product data for those product_ids
     const productIds = inventory.map(i => i.product_id).filter(Boolean);
     const prodRes = await sb.from("products")
       .select("id, name, sku, brand, image_url, category")
@@ -103,7 +85,6 @@
     content.innerHTML = renderStorefrontShell(retailer, priced);
   }
 
-  // ---- rendering ------------------------------------------------------
   function renderEmptyStorefront(retailer) {
     return (
       '<div class="cs-shell">' +
@@ -171,7 +152,6 @@
     );
   }
 
-  // ---- product detail sub-sheet --------------------------------------
   function openProductDetail(productId) {
     if (!__csCurrent) return;
     const entry = __csCurrent.priced.find(x => x.product.id === productId);
@@ -239,7 +219,6 @@
     });
   }
 
-  // ---- purchase -------------------------------------------------------
   async function buyNow(productId) {
     if (!__csCurrent || !window.sb) return;
     const entry = __csCurrent.priced.find(x => x.product.id === productId);
@@ -259,7 +238,6 @@
       if (rpc.error) throw rpc.error;
       const data = rpc.data || {};
 
-      // Show success state
       const host = document.getElementById("storefront-content");
       if (host) {
         host.innerHTML =
@@ -271,7 +249,7 @@
               '<div class="cs-success-sub">' +
                 qty + ' unit' + (qty === 1 ? "" : "s") + ' for ' + csMoney(data.total_amount) +
               '</div>' +
-              '<div class="cs-success-note">The retailer will confirm your order shortly. You can view it in your profile.</div>' +
+              '<div class="cs-success-note">The retailer will confirm your order shortly.</div>' +
               '<button type="button" class="cs-success-close" data-cs-action="close">Done</button>' +
             '</div>' +
           '</div>';
@@ -292,7 +270,6 @@
     }
   }
 
-  // ---- delegated handler ---------------------------------------------
   async function handleCsClick(e) {
     const t = e.target.closest("[data-cs-action]");
     if (!t) return;
@@ -342,7 +319,6 @@
     }
   }
 
-  // ---- init -----------------------------------------------------------
   function bindEvents() {
     const modal = document.getElementById("storefront-modal");
     if (!modal || modal.__csBound) return;
@@ -356,7 +332,6 @@
     window.addEventListener("DOMContentLoaded", bindEvents);
   }
 
-  // ---- export ---------------------------------------------------------
   window.openConsumerStorefront = openConsumerStorefront;
   console.log("[GoodsbarnX] consumer-storefront.js loaded");
 })();
