@@ -3740,3 +3740,54 @@
   box-shadow: 0 6px 16px rgba(8, 116, 67, 0.32);
 }
 .cs-buy:disabled { opacity: 0.7; cursor: not-allowed; }
+/* ==========================================================================
+   RETAILER DASHBOARD (F-33)
+   ========================================================================== */
+
+.ri-header { margin-bottom: 20px; }
+.ri-kicker { font-family: var(--font-mono); font-size: 9px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--gbx-green); }
+.ri-header h2 { font-family: var(--font-serif); font-size: 22px; font-weight: 700; color: var(--gbx-obsidian); margin: 4px 0 6px; letter-spacing: -0.02em; }
+.ri-header p { font-size: 12px; color: var(--text-muted); line-height: 1.45; margin: 0; }
+
+.ri-empty { text-align: center; padding: 40px 20px; border: 1px dashed var(--border-dark); border-radius: 16px; color: var(--text-muted); font-size: 13px; }
+
+/* Cards */
+.ri-card {
+  display: flex; align-items: center; gap: 14px; padding: 14px; background: #FFFFFF;
+  border: 1px solid rgba(15, 20, 17, 0.08); border-radius: 14px; margin-bottom: 10px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.02);
+}
+.ri-card.ri-inactive { opacity: 0.6; background: #F8F8F8; }
+
+.ri-card-img { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 10px; background-color: #F0EBDF; background-size: cover; background-position: center; border: 1px solid var(--border); }
+.ri-card-body { flex: 1; min-width: 0; }
+.ri-card-name { font-weight: 700; font-size: 14px; color: var(--gbx-obsidian); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ri-card-brand { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.ri-card-meta { display: flex; gap: 12px; margin-top: 6px; }
+.ri-price { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--gbx-emerald); }
+.ri-stock { font-size: 11px; color: var(--text-muted); }
+
+.ri-card-actions { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.ri-status { font-size: 9px; font-weight: 700; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; }
+.ri-status.ri-active { color: var(--gbx-green); background: rgba(85, 217, 150, 0.1); }
+.ri-status.ri-inactive { color: var(--text-muted); background: rgba(15, 20, 17, 0.05); }
+
+.ri-btn { border: none; background: none; font-size: 11px; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; padding: 0; }
+.ri-btn-edit { color: var(--gbx-emerald); }
+.ri-btn-toggle { color: var(--text-muted); }
+
+/* Add Button */
+.ri-add-btn {
+  width: 100%; margin-top: 20px; padding: 16px; border-radius: 14px;
+  background: linear-gradient(180deg, #0B8B4F 0%, var(--gbx-emerald) 100%);
+  color: #fff; font-family: var(--font-sans); font-size: 14px; font-weight: 700;
+  border: none; cursor: pointer; box-shadow: 0 4px 12px rgba(8, 116, 67, 0.25);
+  transition: transform 0.15s ease;
+}
+.ri-add-btn:active { transform: scale(0.98); }
+
+/* Search Results in Modal */
+.ri-search-item { padding: 12px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; cursor: pointer; background: #fff; transition: background 0.15s; }
+.ri-search-item:hover { background: rgba(8, 116, 67, 0.05); border-color: var(--gbx-emerald); }
+.ri-search-name { font-weight: 600; font-size: 13px; color: var(--gbx-obsidian); }
+.ri-search-brand { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
