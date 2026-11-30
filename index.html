@@ -964,6 +964,40 @@
     </div>
   </div>
 
+  <div class="sheet-overlay" id="add-retail-product-modal">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <h3>Add to Shelf</h3>
+    <div class="sub">Search the master catalog and set your local retail price.</div>
+    
+    <div class="field">
+      <label>Search Master Catalog</label>
+      <input type="text" id="ri-search-input" placeholder="Search product name, brand…" oninput="riSearchMasterCatalog(this.value)" />
+    </div>
+    
+    <div id="ri-search-results"></div>
+
+    <div id="ri-price-form" style="display:none; margin-top:20px; border-top:1px solid var(--border); padding-top:16px;">
+      <div id="ri-selected-product-name" style="font-weight:700; margin-bottom:12px; font-size:14px;"></div>
+      <input type="hidden" id="ri-selected-product-id" />
+      
+      <div class="field">
+        <label>Retail Price per unit (₦)</label>
+        <input type="number" step="0.01" id="ri-input-price" placeholder="e.g. 5000" />
+      </div>
+      <div class="field">
+        <label>Initial Stock Quantity</label>
+        <input type="number" id="ri-input-stock" value="10" />
+      </div>
+      
+      <button class="submit-btn" id="ri-save-btn" onclick="riAddProductToShelf()">Add to Shelf</button>
+      <div class="status-msg" id="ri-add-status"></div>
+    </div>
+
+    <button class="cancel-btn" onclick="closeAddRetailProductModal()">Cancel</button>
+  </div>
+  </div>
+  
   <div class="sheet-overlay" id="add-product-modal">
     <div class="sheet">
       <div class="sheet-handle"></div>
