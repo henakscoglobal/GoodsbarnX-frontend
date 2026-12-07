@@ -106,3 +106,7 @@
   .gbx-proc-hero {margin-left:-22px;margin-right:-22px;padding-left:26px;padding-right:26px;}
   .gbx-proc-pool-list {grid-template-columns:repeat(2,minmax(0,1fr));}
 }
+
+/* Verification warning: server accepted the mutation, but client read-back did not prove the resulting state. */
+.gbx-proc-confirm.is-warning {border-color:rgba(214,168,58,.38);background:rgba(214,168,58,.08);}
+.gbx-proc-confirm.is-warning>span {color:#D6A83A;}
