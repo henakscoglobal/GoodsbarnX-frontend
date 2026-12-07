@@ -110,3 +110,16 @@
 /* Verification warning: server accepted the mutation, but client read-back did not prove the resulting state. */
 .gbx-proc-confirm.is-warning {border-color:rgba(214,168,58,.38);background:rgba(214,168,58,.08);}
 .gbx-proc-confirm.is-warning>span {color:#D6A83A;}
+
+/* V1.2.0 — receipt traceability and controlled reversal */
+.gbx-proc-receipt-record {margin:0 0 11px;padding:14px;background:linear-gradient(145deg,#18221C,#121914);border:1px solid rgba(245,243,236,.1);border-radius:11px;}
+.gbx-proc-receipt-record-head {display:flex;justify-content:space-between;align-items:flex-start;gap:10px;}
+.gbx-proc-receipt-record-head h3 {margin:5px 0 3px;font:600 12px "Poppins",sans-serif;}
+.gbx-proc-receipt-record-head small {color:rgba(245,243,236,.42);font-size:8px;}
+.gbx-proc-receipt-totals {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:13px 0;padding:10px 0;border-top:1px solid rgba(245,243,236,.08);border-bottom:1px solid rgba(245,243,236,.08);}
+.gbx-proc-receipt-totals b,.gbx-proc-receipt-totals small {display:block;}
+.gbx-proc-receipt-totals b {font:600 13px "DM Mono",monospace;color:#F5F3EC;}
+.gbx-proc-receipt-totals small {margin-top:4px;font-size:7px;color:rgba(245,243,236,.4);}
+.gbx-proc-receipt-items>div {display:flex;justify-content:space-between;gap:8px;padding:6px 0;font-size:8px;color:rgba(245,243,236,.55);}
+.gbx-proc-receipt-items b {font:10px "DM Mono",monospace;color:#F5F3EC;white-space:nowrap;}
+.gbx-proc-reversal-note {margin:9px 0;padding:8px;border-left:2px solid #D6A83A;background:rgba(214,168,58,.07);color:#D6A83A;font-size:8px;}
