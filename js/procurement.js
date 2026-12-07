@@ -19,7 +19,9 @@
   let pools = [];
   let orders = [];
   let activeOrder = null;
+  let activeOrderLines = [];
   let busy = false;
+  let reconciliationRequired = false;
 
   function notify(message, kind) {
     const el = $("proc-feedback");
@@ -50,7 +52,7 @@
   function setBusy(value) {
     busy = value;
     document.querySelectorAll("[data-proc-action]").forEach(b => {
-      b.disabled = value;
+      b.disabled = value || (reconciliationRequired && !b.classList.contains("gbx-proc-refresh"));
       b.classList.toggle("is-busy", value);
     });
   }
@@ -137,10 +139,10 @@
 
   async function fetchPoolProducts(client, rows) {
     const ids = [...new Set(rows.map(r => r.product_id).filter(Boolean))];
-    if (!ids.length) return {};
+    if (!ids.length) return {map:{},error:null};
     const {data,error} = await client.from("products").select("id,name,brand,base_units_per_carton").in("id",ids);
-    if (error) return {};
-    return Object.fromEntries((data || []).map(p => [p.id,p]));
+    if (error) return {map:{},error:error.message};
+    return {map:Object.fromEntries((data || []).map(p => [p.id,p])),error:null};
   }
 
   async function fetchRetailers(client) {
@@ -151,14 +153,14 @@
   }
 
   async function fetchProfiles(client, ids) {
-    if (!ids.length) return {};
+    if (!ids.length) return {map:{},error:null};
     // Only fields used for identifying an eligible receiving account.
     const {data,error} = await client.from("profiles").select("id,business_name,full_name,role").in("id",ids);
-    if (error) return {};
-    return Object.fromEntries((data || []).map(p => [p.id,p]));
+    if (error) return {map:{},error:error.message};
+    return {map:Object.fromEntries((data || []).map(p => [p.id,p])),error:null};
   }
 
-  function poolCard(pool, product, profiles) {
+  function poolCard(pool, product, profiles, directoryReady) {
     const p = product || {};
     const receiver = profiles[pool.receiving_owner_id];
     const isPrincipal = pool.principal_id === uid();
@@ -169,7 +171,9 @@
     const progress = Number(pool.target_qty) > 0 ? Math.min(100, Math.max(0, Number(pool.current_qty || 0) / Number(pool.target_qty) * 100)) : 0;
     let action = "";
     if (isPrincipal && eligible) {
-      action = `<div class="gbx-proc-designate"><label for="proc-owner-${esc(pool.id)}">Receiving retailer</label><div class="gbx-proc-inline"><select id="proc-owner-${esc(pool.id)}"><option value="">Choose retailer account</option></select><button data-proc-action onclick="window.gbxProcurementDesignate('${esc(pool.id)}')">Assign</button></div></div>`;
+      action = directoryReady
+        ? `<div class="gbx-proc-designate"><label for="proc-owner-${esc(pool.id)}">Receiving retailer</label><div class="gbx-proc-inline"><select id="proc-owner-${esc(pool.id)}"><option value="">Choose retailer account</option></select><button data-proc-action onclick="window.gbxProcurementDesignate('${esc(pool.id)}')">Assign</button></div></div>`
+        : `<div class="gbx-proc-note">Receiving-account directory could not be verified. Assignment is unavailable until the directory read succeeds.</div>`;
       if (pool.receiving_owner_id && !pool.receiving_owner_accepted_at) action += `<button class="gbx-proc-action secondary" disabled>Awaiting retailer acceptance</button>`;
       if (pool.receiving_owner_accepted_at) action += `<button class="gbx-proc-action" data-proc-action onclick="window.gbxProcurementExecute('${esc(pool.id)}')">Execute procurement ↗</button>`;
     } else if (isReceiver && !pool.receiving_owner_accepted_at && eligible) {
@@ -179,7 +183,7 @@
     }
     return `<article class="gbx-proc-pool">
       <div class="gbx-proc-pool-top"><span class="gbx-proc-index">POOL / ${shortId(pool.id)}</span>${badge(pool.status)}</div>
-      <h3>${esc(p.name || "Product record")}</h3><div class="gbx-proc-product-meta">${esc(p.brand || "GoodsbarnX demand pool")} · ${esc(pool.location || "Location not specified")}</div>
+      <h3>${esc(p.name || "Product details unavailable")}</h3><div class="gbx-proc-product-meta">${esc(p.brand || (p.name ? "GoodsbarnX demand pool" : "Product lookup could not be verified"))} · ${esc(pool.location || "Location not specified")}</div>
       <div class="gbx-proc-pool-stats"><div><small>DEMAND CAPTURED</small><b>${Number(pool.current_qty || 0).toLocaleString("en-NG")}</b></div><div><small>TARGET</small><b>${Number(pool.target_qty || 0).toLocaleString("en-NG")}</b></div><div><small>UNIT PRICE</small><b>${money(pool.unit_price)}</b></div></div>
       <div class="gbx-proc-progress"><span style="width:${progress.toFixed(1)}%"></span></div>
       <div class="gbx-proc-owner"><span>RECEIVING OWNER</span><b>${esc(receiverLabel)}</b><small>${pool.receiving_owner_accepted_at ? "Responsibility accepted" : pool.receiving_owner_id ? "Acceptance pending" : "Destination not yet assigned"}</small></div>
@@ -196,12 +200,12 @@
     </article>`;
   }
 
-  async function refresh() {
+  async function refresh(options = {}) {
     ensureScreen();
     const client = db();
     if (!client || !uid()) {
       $("proc-pools").innerHTML = `<div class="gbx-proc-empty">Sign in to view procurement records.</div>`;
-      return;
+      return false;
     }
     clearNotify();
     $("proc-pools").innerHTML = `<div class="gbx-proc-loading">Synchronising demand pools…</div>`;
@@ -210,25 +214,29 @@
       const [poolRows, orderRows] = await Promise.all([fetchPools(client), fetchOrders(client)]);
       pools = poolRows;
       orders = orderRows;
-      const productMap = await fetchPoolProducts(client, pools);
-      const retailerIds = await fetchRetailers(client).catch(() => []);
+      const [productResult, retailerResult] = await Promise.all([
+        fetchPoolProducts(client, pools),
+        fetchRetailers(client).then(ids=>({ids,error:null})).catch(error=>({ids:[],error:error.message}))
+      ]);
+      const retailerIds = retailerResult.ids;
       const profileIds = [...new Set([...retailerIds, ...pools.map(p=>p.receiving_owner_id), ...orders.map(o=>o.receiving_owner_id)].filter(Boolean))];
-      const profiles = await fetchProfiles(client, profileIds);
-      const poolIds = new Set(pools.map(p=>p.id));
+      const profileResult = await fetchProfiles(client, profileIds);
+      const profiles = profileResult.map;
+      const eligibleRetailerIds = retailerIds.filter(id => profiles[id] && String(profiles[id].role || "").toLowerCase() === "retailer");
       const visiblePools = pools.filter(p => p.principal_id === uid() || p.distributor_id === uid() || p.receiving_owner_id === uid());
       const visibleOrders = orders.filter(o => o.principal_id === uid() || o.distributor_id === uid() || o.receiving_owner_id === uid());
-      $("proc-pools").innerHTML = visiblePools.length ? visiblePools.map(p=>poolCard(p,productMap[p.product_id],profiles)).join("") : `<div class="gbx-proc-empty">No demand pools are visible to this account yet. Pools appear here when your account is a purchasing principal, distributor, or designated receiving owner.</div>`;
+      const directoryReady = !retailerResult.error && !profileResult.error && eligibleRetailerIds.length > 0;
+      $("proc-pools").innerHTML = visiblePools.length ? visiblePools.map(p=>poolCard(p,productResult.map[p.product_id],profiles,directoryReady)).join("") : `<div class="gbx-proc-empty">No demand pools are visible to this account yet. Pools appear here when your account is a purchasing principal, distributor, or designated receiving owner.</div>`;
       $("proc-orders").innerHTML = visibleOrders.length ? visibleOrders.map(orderCard).join("") : `<div class="gbx-proc-empty">No participant purchase orders found.</div>`;
       $("proc-metrics").innerHTML = `
         <div class="gbx-proc-metric"><span>DEMAND POOLS</span><strong>${visiblePools.length}</strong><small>Participant-visible records</small></div>
         <div class="gbx-proc-metric"><span>PURCHASE ORDERS</span><strong>${visibleOrders.length}</strong><small>Participant-visible records</small></div>
         <div class="gbx-proc-metric"><span>RECEIVING QUEUE</span><strong>${visibleOrders.filter(o=>o.receiving_owner_id===uid() && ["CONFIRMED","PARTIALLY_RECEIVED"].includes(String(o.status||"").toUpperCase())).length}</strong><small>Assigned to this account</small></div>`;
-      // Populate only real retailer accounts returned from the inventory directory.
+      // Only accounts backed by actual active retailer inventory and a readable retailer profile are selectable.
       document.querySelectorAll(".gbx-proc-designate select").forEach(sel => {
         const selectedPool = pools.find(p => p.id === sel.id.replace("proc-owner-",""));
-        retailerIds.forEach(id => {
+        eligibleRetailerIds.forEach(id => {
           const profile = profiles[id];
-          if (!profile || String(profile.role || "").toLowerCase() !== "retailer") return;
           const opt = document.createElement("option");
           opt.value = id;
           opt.textContent = `${profile.business_name || profile.full_name || "Retailer"} · ${shortId(id)}`;
@@ -238,26 +246,62 @@
       });
       $("proc-last-refresh").textContent = "Updated " + new Date().toLocaleTimeString("en-NG",{hour:"2-digit",minute:"2-digit"});
       window.__gbxProcurement = {pools,orders};
+      const limitations = [];
+      if (retailerResult.error) limitations.push("Retailer directory unavailable: " + retailerResult.error + ". Receiving-owner assignment is disabled until this read succeeds.");
+      if (profileResult.error) limitations.push("Account names/roles could not be verified: " + profileResult.error + ". No receiving account can be selected.");
+      if (!retailerResult.error && !profileResult.error && eligibleRetailerIds.length === 0) limitations.push("No active retailer inventory account with a readable retailer profile is available to designate. Assignment remains unavailable; no synthetic recipient is offered.");
+      if (productResult.error) limitations.push("Product names could not be loaded: " + productResult.error + ". Pool identity is incomplete.");
+      if (limitations.length) notify(limitations.join(" "), "error");
+      if (reconciliationRequired) {
+        reconciliationRequired = false;
+        document.querySelectorAll("[data-proc-action]").forEach(b => { b.disabled = false; });
+      }
+      return true;
     } catch (error) {
       $("proc-pools").innerHTML = `<div class="gbx-proc-empty error">${esc(error.message)}</div>`;
       $("proc-orders").innerHTML = `<div class="gbx-proc-empty">Purchase-order data could not be loaded.</div>`;
       notify(error.message, "error");
+      if (options.strict) throw error;
+      return false;
     }
   }
 
-  async function rpc(name, args, successMessage) {
-    if (busy) return;
+  function assertRpcPayload(data, operation) {
+    if (data == null) throw new Error(operation + " returned no confirmation payload. No success state will be displayed.");
+    if (typeof data === "object" && !Array.isArray(data)) {
+      if (data.success === false || data.ok === false || data.error) {
+        throw new Error(data.message || data.error || (operation + " was rejected by the server."));
+      }
+      const status = String(data.status || data.result || "").toLowerCase();
+      if (["error","failed","failure","rejected","denied"].includes(status)) {
+        throw new Error(data.message || operation + " was rejected by the server (" + status + ").");
+      }
+    }
+    return data;
+  }
+
+  async function rpc(name, args, successMessage, verify) {
+    if (busy) return null;
     const client = db();
-    if (!client) return notify("Database connection is unavailable.", "error");
+    if (!client) { notify("Database connection is unavailable.", "error"); return null; }
     setBusy(true);
     clearNotify();
+    let mutationAccepted = false;
     try {
       const {data,error} = await client.rpc(name,args);
       if (error) throw error;
-      notify(successMessage || "Server confirmed the operation.", "success");
-      await refresh();
-      return data;
+      assertRpcPayload(data, name);
+      mutationAccepted = true; // Supabase returned a non-error response; do not invite a blind retry if later reads fail.
+      await refresh({strict:true});
+      if (typeof verify === "function") await verify(data);
+      notify(successMessage || "Operation completed and its resulting state was re-read.", "success");
+      return {data,mutationAccepted:true,verified:true};
     } catch (error) {
+      if (mutationAccepted) {
+        reconciliationRequired = true;
+        notify((successMessage || name) + " was accepted by the server, but independent verification failed: " + (error.message || "unknown read/verification error") + ". Mutating controls are locked. Use Refresh to re-read the records before continuing.", "error");
+        return {data:null,mutationAccepted:true,verified:false,error};
+      }
       notify(error.message || "The operation was rejected by the server.", "error");
       return null;
     } finally {
@@ -268,22 +312,32 @@
   async function designate(poolId) {
     const owner = $("proc-owner-" + poolId)?.value;
     if (!owner) return notify("Choose a retailer account before assigning the receiving owner.", "error");
-    return rpc("dm_designate_receiving_owner",{p_pool_id:poolId,p_receiving_owner_id:owner},"Receiving owner designation submitted and confirmed.");
+    return rpc("dm_designate_receiving_owner",{p_pool_id:poolId,p_receiving_owner_id:owner},"Receiving owner designation verified.",async()=>{
+      const row = pools.find(p=>p.id===poolId);
+      if (!row || row.receiving_owner_id !== owner) throw new Error("The refreshed demand pool does not show the selected receiving owner.");
+    });
   }
 
   async function accept(poolId) {
-    return rpc("dm_accept_receiving_owner",{p_pool_id:poolId},"Receiving responsibility accepted.");
+    return rpc("dm_accept_receiving_owner",{p_pool_id:poolId},"Receiving responsibility verified.",async()=>{
+      const row = pools.find(p=>p.id===poolId);
+      if (!row || row.receiving_owner_id !== uid() || !row.receiving_owner_accepted_at) throw new Error("The refreshed pool does not show acceptance by this retailer.");
+    });
   }
 
   async function execute(poolId) {
     const pool = pools.find(p=>p.id===poolId);
     if (!pool || !pool.receiving_owner_accepted_at) return notify("Procurement cannot execute until the designated retailer has accepted responsibility.", "error");
     if (!confirm("Execute procurement for this qualified demand pool? Distributor stock will be decremented and a purchase order will be created.")) return;
-    const result = await rpc("dm_execute_procurement",{p_pool_id:poolId},"Procurement executed. Purchase order created from the server response.");
-    if (result) {
-      const ref = result.po_reference || result.purchase_order?.po_reference || result.po_id || result.purchase_order_id;
-      if (ref) notify("Procurement executed · " + String(ref), "success");
-    }
+    const result = await rpc("dm_execute_procurement",{p_pool_id:poolId},"Procurement execution verified: the pool is procured and its purchase order is visible.",async(data)=>{
+      const updatedPool = pools.find(p=>p.id===poolId);
+      const createdOrder = orders.find(o=>o.pool_id===poolId);
+      if (!updatedPool || String(updatedPool.status||"").toUpperCase() !== "PROCURED") throw new Error("The refreshed demand pool is not marked PROCURED.");
+      if (!createdOrder) throw new Error("No resulting purchase order is visible for this demand pool.");
+      const returnedId = data?.po_id || data?.purchase_order_id || data?.purchase_order?.id;
+      if (returnedId && createdOrder.id !== returnedId) throw new Error("The visible purchase order does not match the order returned by the execution RPC.");
+    });
+    if (result?.mutationAccepted && !result.verified) notify("Execution was accepted, but the resulting pool/order could not be verified. Do not execute again until reconciled.","error");
   }
 
   async function openReceipt(orderId) {
@@ -304,6 +358,7 @@
       host.innerHTML = `<div class="gbx-proc-empty error">This purchase order has no readable line items. Receipt posting is unavailable.</div>`;
       return;
     }
+    activeOrderLines = data;
     host.innerHTML = `<div class="gbx-proc-receipt-head"><div><span class="gbx-proc-index">INBOUND / ${esc(order.po_reference || shortId(order.id))}</span><h3>Receipt inspection</h3><p>Enter quantities physically received. Accepted units enter retailer inventory; rejected units are recorded but not credited.</p></div>${badge(order.status)}</div>
       <form id="proc-receipt-form" onsubmit="return window.gbxProcurementPostReceipt(event)">
         <div class="gbx-proc-line-head"><span>PRODUCT / ORDERED</span><span>CARTONS</span><span>ACCEPTED</span><span>REJECTED</span></div>
@@ -318,12 +373,24 @@
       </form>`;
   }
 
+  async function readInventory(client, retailerId, productIds) {
+    const {data,error} = await client.from("retailer_inventory")
+      .select("retailer_id,product_id,units_available")
+      .eq("retailer_id",retailerId).in("product_id",productIds);
+    if (error) throw new Error("Cannot read the receiving retailer's inventory baseline: " + error.message);
+    const map = Object.fromEntries((data || []).map(row=>[row.product_id,Number(row.units_available)]));
+    const missing = productIds.filter(id=>!Number.isFinite(map[id]));
+    if (missing.length) throw new Error("An existing retailer inventory offer could not be verified for product(s): " + missing.map(shortId).join(", ") + ". Receipt posting is blocked rather than risking an unverifiable stock credit.");
+    return map;
+  }
+
   async function postReceipt(event) {
     event.preventDefault();
     if (!activeOrder || activeOrder.receiving_owner_id !== uid()) return notify("Receiving authority could not be verified.", "error");
     const form = event.currentTarget;
     const lines = [...form.querySelectorAll("[data-po-item]")];
     const items = [];
+    const acceptedByProduct = {};
     for (const [i,row] of lines.entries()) {
       const accepted = Number(form.elements["accepted-"+i].value);
       const rejected = Number(form.elements["rejected-"+i].value);
@@ -331,18 +398,43 @@
       if (![accepted,rejected,cartons].every(Number.isSafeInteger) || accepted < 0 || rejected < 0 || cartons < 0) {
         return notify("Receipt quantities must be whole, non-negative integers.", "error");
       }
-      if (accepted + rejected > 0) items.push({
-        po_item_id: row.dataset.poItem,
-        cartons_received: cartons,
-        units_received: accepted,
-        units_rejected: rejected
-      });
+      if (accepted + rejected > 0) {
+        const original = activeOrderLines.find(x=>x.id===row.dataset.poItem);
+        if (!original) return notify("A receipt line no longer matches the loaded purchase order. Reload the order before posting.","error");
+        items.push({po_item_id:row.dataset.poItem,cartons_received:cartons,units_received:accepted,units_rejected:rejected});
+        acceptedByProduct[original.product_id] = (acceptedByProduct[original.product_id] || 0) + accepted;
+      }
     }
     if (!items.length) return notify("Enter at least one accepted or rejected quantity.", "error");
-    const result = await rpc("record_procurement_receipt",{p_po_id:activeOrder.id,p_items:items},"Receipt posted. Accepted stock and the movement ledger were processed by the server.");
-    if (result) {
-      $("proc-receiving").innerHTML = `<div class="gbx-proc-confirm"><span>✓</span><div><b>Receipt submitted</b><p>The server has returned a successful receipt response. Refresh the purchase-order ledger to confirm its resulting status.</p></div></div>`;
+    const client = db();
+    const productIds = Object.keys(acceptedByProduct);
+    if (!items.length) return notify("No product lines were selected for receipt.","error");
+    let before = {};
+    if (productIds.length) {
+      try { before = await readInventory(client,uid(),productIds); }
+      catch (error) { return notify(error.message,"error"); }
+    }
+
+    const submittedOrderId = activeOrder.id;
+    const result = await rpc("record_procurement_receipt",{p_po_id:submittedOrderId,p_items:items},"Receipt posted and verified against the purchase order and retailer inventory.",async()=>{
+      const refreshedOrder = orders.find(o=>o.id===submittedOrderId);
+      if (!refreshedOrder || !["PARTIALLY_RECEIVED","RECEIVED"].includes(String(refreshedOrder.status||"").toUpperCase())) {
+        throw new Error("The refreshed purchase order does not show PARTIALLY_RECEIVED or RECEIVED.");
+      }
+      if (productIds.length) {
+        const after = await readInventory(client,uid(),productIds);
+        const mismatches = productIds.filter(id => after[id] - before[id] !== acceptedByProduct[id]);
+        if (mismatches.length) {
+          throw new Error("Accepted-unit inventory delta did not match the submitted receipt for product(s): " + mismatches.map(id=>shortId(id)+" expected +"+acceptedByProduct[id]+", observed +"+(after[id]-before[id])).join("; "));
+        }
+      }
+    });
+    if (result?.mutationAccepted) {
       activeOrder = null;
+      activeOrderLines = [];
+      $("proc-receiving").innerHTML = result.verified
+        ? `<div class="gbx-proc-confirm"><span>✓</span><div><b>Receipt independently verified</b><p>The refreshed PO status and exact accepted-unit increase in retailer inventory match this submission. Rejected units were not credited.</p></div></div>`
+        : `<div class="gbx-proc-confirm is-warning"><span>!</span><div><b>Receipt accepted · verification incomplete</b><p>The server returned without an RPC error, but the resulting PO/inventory could not be independently verified. Do not submit this receipt again. Reconcile the PO and inventory before proceeding.</p></div></div>`;
     }
   }
 
