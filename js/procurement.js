@@ -18,6 +18,7 @@
 
   let pools = [];
   let orders = [];
+  let receipts = [];
   let activeOrder = null;
   let activeOrderLines = [];
   let busy = false;
@@ -88,8 +89,12 @@
           <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">02 / PURCHASE ORDER LEDGER</span><h2>Orders in motion</h2><p>Issued orders, receiving responsibility and operational status.</p></div></div>
           <div id="proc-orders" class="gbx-proc-order-list"><div class="gbx-proc-loading">Reading purchase orders…</div></div>
         </section>
+        <section class="gbx-proc-section">
+          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">03 / RECEIPT ACCOUNTABILITY</span><h2>Receipt ledger</h2><p>Posted and reversed receipts, accepted stock, rejected quantities and reversal evidence.</p></div></div>
+          <div id="proc-receipts"><div class="gbx-proc-loading">Reading receipt ledger…</div></div>
+        </section>
         <section class="gbx-proc-section gbx-proc-receiving">
-          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">03 / INVENTORY INTAKE</span><h2>Receiving desk</h2><p>Record accepted and rejected quantities against the original PO.</p></div></div>
+          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">04 / INVENTORY INTAKE</span><h2>Receiving desk</h2><p>Record accepted and rejected quantities against the original PO.</p></div></div>
           <div id="proc-receiving"><div class="gbx-proc-empty">Select an assigned purchase order to open its receiving record.</div></div>
         </section>
         <footer class="gbx-proc-footer"><span>CONTROLLED BY SERVER-SIDE PROCUREMENT RPCs</span><span>NO DIRECT STOCK OVERRIDES</span></footer>
@@ -135,6 +140,29 @@
       .order("created_at", {ascending:false}).limit(100);
     if (error) throw new Error("Purchase orders: " + error.message);
     return data || [];
+  }
+
+  async function fetchReceipts(client) {
+    const {data,error} = await client.rpc("list_procurement_receipts", {p_po_id:null});
+    if (error) throw new Error("Receipt ledger: " + error.message);
+    const rows = Array.isArray(data) ? data : data?.receipts;
+    if (!Array.isArray(rows)) throw new Error("Receipt ledger returned an unexpected response shape. Receipt controls are unavailable.");
+    return rows;
+  }
+
+  function receiptCard(receipt) {
+    const lines = Array.isArray(receipt.items) ? receipt.items : [];
+    const accepted = lines.reduce((n,x)=>n+Number(x.units_received||0),0);
+    const rejected = lines.reduce((n,x)=>n+Number(x.units_rejected||0),0);
+    const reversals = Array.isArray(receipt.reversals) ? receipt.reversals : [];
+    const canReverse = String(receipt.status||"").toUpperCase()==="POSTED" && receipt.receiving_owner_id===uid();
+    return `<article class="gbx-proc-receipt-record">
+      <div class="gbx-proc-receipt-record-head"><div><span class="gbx-proc-index">${esc(receipt.receipt_reference||shortId(receipt.id))}</span><h3>${esc(receipt.po_reference||"Purchase order")}</h3><small>${date(receipt.received_at)} · Receiver ${shortId(receipt.receiving_owner_id)}</small></div>${badge(receipt.status)}</div>
+      <div class="gbx-proc-receipt-totals"><span><b>${accepted.toLocaleString("en-NG")}</b><small>ACCEPTED UNITS</small></span><span><b>${rejected.toLocaleString("en-NG")}</b><small>REJECTED UNITS</small></span><span><b>${lines.length}</b><small>RECEIPT LINES</small></span></div>
+      <div class="gbx-proc-receipt-items">${lines.map(x=>`<div><span>${esc(x.product_name||"Product")} · ${esc(x.packaging_label||"Pack")}</span><b>+${Number(x.units_received||0).toLocaleString("en-NG")} / −${Number(x.units_rejected||0).toLocaleString("en-NG")}</b></div>`).join("")}</div>
+      ${reversals.length ? `<div class="gbx-proc-reversal-note">Reversal ledger: ${reversals.length} movement reversal record(s) · ${date(reversals[0].reversed_at)}</div>` : ""}
+      ${canReverse ? `<button class="gbx-proc-action secondary" data-proc-action onclick="window.gbxProcurementReverse('${esc(receipt.id)}')">Reverse this receipt ↗</button>` : ""}
+    </article>`;
   }
 
   async function fetchPoolProducts(client, rows) {
@@ -211,9 +239,13 @@
     $("proc-pools").innerHTML = `<div class="gbx-proc-loading">Synchronising demand pools…</div>`;
     $("proc-orders").innerHTML = `<div class="gbx-proc-loading">Reading purchase-order ledger…</div>`;
     try {
-      const [poolRows, orderRows] = await Promise.all([fetchPools(client), fetchOrders(client)]);
+      const [poolRows, orderRows, receiptResult] = await Promise.all([
+        fetchPools(client), fetchOrders(client),
+        fetchReceipts(client).then(rows=>({rows,error:null})).catch(error=>({rows:[],error:error.message}))
+      ]);
       pools = poolRows;
       orders = orderRows;
+      receipts = receiptResult.rows;
       const [productResult, retailerResult] = await Promise.all([
         fetchPoolProducts(client, pools),
         fetchRetailers(client).then(ids=>({ids,error:null})).catch(error=>({ids:[],error:error.message}))
@@ -228,6 +260,9 @@
       const directoryReady = !retailerResult.error && !profileResult.error && eligibleRetailerIds.length > 0;
       $("proc-pools").innerHTML = visiblePools.length ? visiblePools.map(p=>poolCard(p,productResult.map[p.product_id],profiles,directoryReady)).join("") : `<div class="gbx-proc-empty">No demand pools are visible to this account yet. Pools appear here when your account is a purchasing principal, distributor, or designated receiving owner.</div>`;
       $("proc-orders").innerHTML = visibleOrders.length ? visibleOrders.map(orderCard).join("") : `<div class="gbx-proc-empty">No participant purchase orders found.</div>`;
+      $("proc-receipts").innerHTML = receiptResult.error
+        ? `<div class="gbx-proc-empty error">Receipt ledger unavailable: ${esc(receiptResult.error)}. Receipt history and reversal controls are disabled until the server read succeeds.</div>`
+        : (receipts.length ? receipts.map(receiptCard).join("") : `<div class="gbx-proc-empty">No procurement receipts are visible to this account.</div>`);
       $("proc-metrics").innerHTML = `
         <div class="gbx-proc-metric"><span>DEMAND POOLS</span><strong>${visiblePools.length}</strong><small>Participant-visible records</small></div>
         <div class="gbx-proc-metric"><span>PURCHASE ORDERS</span><strong>${visibleOrders.length}</strong><small>Participant-visible records</small></div>
@@ -251,6 +286,7 @@
       if (profileResult.error) limitations.push("Account names/roles could not be verified: " + profileResult.error + ". No receiving account can be selected.");
       if (!retailerResult.error && !profileResult.error && eligibleRetailerIds.length === 0) limitations.push("No active retailer inventory account with a readable retailer profile is available to designate. Assignment remains unavailable; no synthetic recipient is offered.");
       if (productResult.error) limitations.push("Product names could not be loaded: " + productResult.error + ". Pool identity is incomplete.");
+      if (receiptResult.error) limitations.push("Receipt history is unavailable: " + receiptResult.error + ". Reversal controls remain disabled.");
       if (limitations.length) notify(limitations.join(" "), "error");
       if (reconciliationRequired) {
         reconciliationRequired = false;
@@ -438,6 +474,37 @@
     }
   }
 
+  async function reverseReceipt(receiptId) {
+    const receipt = receipts.find(r=>r.id===receiptId);
+    if (!receipt || receipt.receiving_owner_id !== uid() || String(receipt.status||"").toUpperCase() !== "POSTED") {
+      return notify("Only the designated receiving owner can reverse a currently POSTED receipt.","error");
+    }
+    const lines = Array.isArray(receipt.items) ? receipt.items : [];
+    const acceptedByProduct = {};
+    lines.forEach(line=>{
+      const n = Number(line.units_received||0);
+      if (n > 0) acceptedByProduct[line.product_id] = (acceptedByProduct[line.product_id]||0)+n;
+    });
+    if (!confirm("Reverse receipt " + (receipt.receipt_reference||shortId(receipt.id)) + "? The server will debit the accepted quantities, write immutable reversal evidence and recalculate the purchase-order status. The reversal will be rejected if available stock is insufficient.")) return;
+    return rpc("reverse_procurement_receipt",{p_receipt_id:receiptId},"Receipt reversal verified against the immutable reversal ledger and refreshed purchase-order state.",async()=>{
+      const refreshed = receipts.find(r=>r.id===receiptId);
+      if (!refreshed || String(refreshed.status||"").toUpperCase() !== "REVERSED") throw new Error("The receipt ledger does not show this receipt as REVERSED.");
+      const reversalRows = Array.isArray(refreshed.reversals) ? refreshed.reversals : [];
+      const reversedByProduct = {};
+      reversalRows.forEach(row=>{
+        if (row.product_id) reversedByProduct[row.product_id] = (reversedByProduct[row.product_id]||0)+Number(row.quantity_reversed||0);
+      });
+      const mismatch = Object.keys(acceptedByProduct).filter(id=>reversedByProduct[id] !== acceptedByProduct[id]);
+      if (mismatch.length) throw new Error("Immutable reversal ledger does not match the accepted receipt quantities: " + mismatch.map(id=>shortId(id)+" expected "+acceptedByProduct[id]+", recorded "+(reversedByProduct[id]||0)).join("; "));
+      if (refreshed.po_status) {
+        const refreshedOrder = orders.find(o=>o.id===refreshed.po_id);
+        if (!refreshedOrder || String(refreshedOrder.status||"").toUpperCase() !== String(refreshed.po_status).toUpperCase()) {
+          throw new Error("The refreshed PO status does not match the receipt ledger's purchase-order status.");
+        }
+      }
+    });
+  }
+
   window.gbxOpenProcurement = openScreen;
   window.gbxProcurementRefresh = refresh;
   window.gbxProcurementDesignate = designate;
@@ -445,6 +512,7 @@
   window.gbxProcurementExecute = execute;
   window.gbxProcurementOpenReceipt = openReceipt;
   window.gbxProcurementPostReceipt = postReceipt;
+  window.gbxProcurementReverse = reverseReceipt;
 
   function boot() {
     ensureScreen();
