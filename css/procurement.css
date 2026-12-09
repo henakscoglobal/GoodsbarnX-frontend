@@ -123,3 +123,15 @@
 .gbx-proc-receipt-items>div {display:flex;justify-content:space-between;gap:8px;padding:6px 0;font-size:8px;color:rgba(245,243,236,.55);}
 .gbx-proc-receipt-items b {font:10px "DM Mono",monospace;color:#F5F3EC;white-space:nowrap;}
 .gbx-proc-reversal-note {margin:9px 0;padding:8px;border-left:2px solid #D6A83A;background:rgba(214,168,58,.07);color:#D6A83A;font-size:8px;}
+
+
+/* V1.3.0 — line-level outstanding balance and receiving guard */
+.gbx-proc-line-balance {display:block;margin-top:5px;color:rgba(245,243,236,.5);font-size:8px;line-height:1.45;}
+.gbx-proc-line-balance strong {color:#E8C46D;font-weight:600;}
+.gbx-proc-receipt-line.is-complete {opacity:.58;}
+.gbx-proc-receipt-line.is-complete .gbx-proc-line-balance strong {color:#76DDA7;}
+.gbx-proc-receipt-line input:disabled {opacity:.35;cursor:not-allowed;}
+@media(max-width:380px) {
+  .gbx-proc-line-head,.gbx-proc-receipt-line {grid-template-columns:minmax(0,1fr) 48px 54px 54px;gap:4px;}
+  .gbx-proc-receipt-line input[type=number] {padding:8px 2px;font-size:10px;}
+}
