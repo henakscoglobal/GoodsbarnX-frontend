@@ -19,6 +19,7 @@
   let pools = [];
   let orders = [];
   let receipts = [];
+  let receiptLedgerReady = false;
   let activeOrder = null;
   let activeOrderLines = [];
   let busy = false;
@@ -246,6 +247,7 @@
       pools = poolRows;
       orders = orderRows;
       receipts = receiptResult.rows;
+      receiptLedgerReady = !receiptResult.error;
       const [productResult, retailerResult] = await Promise.all([
         fetchPoolProducts(client, pools),
         fetchRetailers(client).then(ids=>({ids,error:null})).catch(error=>({ids:[],error:error.message}))
@@ -380,9 +382,10 @@
     const client = db();
     const order = orders.find(o=>o.id===orderId);
     if (!order || order.receiving_owner_id !== uid()) return notify("This purchase order is not assigned to your account.", "error");
+    if (!receiptLedgerReady) return notify("The receipt ledger is unavailable. Remaining quantities cannot be reconciled safely, so receiving is blocked until Refresh succeeds.", "error");
     activeOrder = order;
     const host = $("proc-receiving");
-    host.innerHTML = `<div class="gbx-proc-loading">Loading original purchase-order lines…</div>`;
+    host.innerHTML = `<div class="gbx-proc-loading">Loading original purchase-order lines and posted receipt history…</div>`;
     const {data,error} = await client.from("purchase_order_items")
       .select("id,po_id,product_id,product_name,packaging_label,cartons_ordered,units_per_carton,total_units,price_per_carton,line_total")
       .eq("po_id",orderId).order("product_name",{ascending:true});
@@ -395,17 +398,34 @@
       return;
     }
     activeOrderLines = data;
-    host.innerHTML = `<div class="gbx-proc-receipt-head"><div><span class="gbx-proc-index">INBOUND / ${esc(order.po_reference || shortId(order.id))}</span><h3>Receipt inspection</h3><p>Enter quantities physically received. Accepted units enter retailer inventory; rejected units are recorded but not credited.</p></div>${badge(order.status)}</div>
+    const postedByItem = {};
+    receipts.filter(r => r.po_id === orderId && String(r.status || "").toUpperCase() === "POSTED")
+      .forEach(r => (Array.isArray(r.items) ? r.items : []).forEach(item => {
+        const key = item.po_item_id;
+        if (!key) return;
+        const slot = postedByItem[key] || (postedByItem[key] = {accepted:0,rejected:0});
+        slot.accepted += Number(item.units_received || 0);
+        slot.rejected += Number(item.units_rejected || 0);
+      }));
+    const lineStates = data.map(line => {
+      const posted = postedByItem[line.id] || {accepted:0,rejected:0};
+      const ordered = Number(line.total_units || 0);
+      return {...line, postedAccepted:posted.accepted, postedRejected:posted.rejected,
+        outstanding:Math.max(0, ordered - posted.accepted - posted.rejected)};
+    });
+    activeOrderLines = lineStates;
+    const hasOutstanding = lineStates.some(line => line.outstanding > 0);
+    host.innerHTML = `<div class="gbx-proc-receipt-head"><div><span class="gbx-proc-index">INBOUND / ${esc(order.po_reference || shortId(order.id))}</span><h3>Receipt inspection</h3><p>Only outstanding units can be recorded. Accepted units enter retailer inventory; rejected units are recorded but not credited.</p></div>${badge(order.status)}</div>
       <form id="proc-receipt-form" onsubmit="return window.gbxProcurementPostReceipt(event)">
         <div class="gbx-proc-line-head"><span>PRODUCT / ORDERED</span><span>CARTONS</span><span>ACCEPTED</span><span>REJECTED</span></div>
-        ${data.map((line,i)=>`<div class="gbx-proc-receipt-line" data-po-item="${esc(line.id)}">
-          <div class="gbx-proc-line-product"><b>${esc(line.product_name || "Product")}</b><small>${esc(line.packaging_label || "Pack")} · ${Number(line.cartons_ordered||0)} cartons · ${Number(line.total_units||0).toLocaleString("en-NG")} units ordered</small></div>
-          <label><span>Cartons received</span><input type="number" min="0" step="1" inputmode="numeric" value="0" name="cartons-${i}" required></label>
-          <label><span>Accepted units</span><input type="number" min="0" step="1" inputmode="numeric" value="0" name="accepted-${i}" required></label>
-          <label><span>Rejected units</span><input type="number" min="0" step="1" inputmode="numeric" value="0" name="rejected-${i}" required></label>
+        ${lineStates.map((line,i)=>`<div class="gbx-proc-receipt-line ${line.outstanding===0?'is-complete':''}" data-po-item="${esc(line.id)}" data-outstanding="${line.outstanding}">
+          <div class="gbx-proc-line-product"><b>${esc(line.product_name || "Product")}</b><small>${esc(line.packaging_label || "Pack")} · ${Number(line.cartons_ordered||0)} cartons ordered · ${Number(line.total_units||0).toLocaleString("en-NG")} units ordered</small><small class="gbx-proc-line-balance">Accepted ${line.postedAccepted.toLocaleString("en-NG")} · Rejected ${line.postedRejected.toLocaleString("en-NG")} · <strong>${line.outstanding.toLocaleString("en-NG")} remaining</strong></small></div>
+          <label><span>Cartons received</span><input type="number" min="0" step="1" inputmode="numeric" value="0" name="cartons-${i}" ${line.outstanding===0?'disabled':''} required></label>
+          <label><span>Accepted units</span><input type="number" min="0" max="${line.outstanding}" step="1" inputmode="numeric" value="0" name="accepted-${i}" ${line.outstanding===0?'disabled':''} required></label>
+          <label><span>Rejected units</span><input type="number" min="0" max="${line.outstanding}" step="1" inputmode="numeric" value="0" name="rejected-${i}" ${line.outstanding===0?'disabled':''} required></label>
         </div>`).join("")}
-        <div class="gbx-proc-receipt-note">The server validates remaining quantities, receipt ownership, PO status and inventory offer availability. This form does not edit shelf stock directly.</div>
-        <button class="gbx-proc-action wide" type="submit" data-proc-action>Post verified receipt ↗</button>
+        <div class="gbx-proc-receipt-note">Remaining quantities are calculated from the original PO less all POSTED accepted and rejected receipt lines. REVERSED receipts do not consume the balance. The server remains authoritative and revalidates every quantity. This form does not edit shelf stock directly.</div>
+        ${hasOutstanding ? `<button class="gbx-proc-action wide" type="submit" data-proc-action>Post verified receipt ↗</button>` : `<div class="gbx-proc-confirm"><span>✓</span><div><b>All PO units accounted for</b><p>No outstanding units remain on this purchase order.</p></div></div>`}
       </form>`;
   }
 
@@ -423,6 +443,7 @@
   async function postReceipt(event) {
     event.preventDefault();
     if (!activeOrder || activeOrder.receiving_owner_id !== uid()) return notify("Receiving authority could not be verified.", "error");
+    if (!receiptLedgerReady) return notify("Receipt ledger verification is unavailable. No receipt was submitted.", "error");
     const form = event.currentTarget;
     const lines = [...form.querySelectorAll("[data-po-item]")];
     const items = [];
@@ -433,6 +454,10 @@
       const cartons = Number(form.elements["cartons-"+i].value);
       if (![accepted,rejected,cartons].every(Number.isSafeInteger) || accepted < 0 || rejected < 0 || cartons < 0) {
         return notify("Receipt quantities must be whole, non-negative integers.", "error");
+      }
+      const outstanding = Number(row.dataset.outstanding);
+      if (!Number.isSafeInteger(outstanding) || accepted + rejected > outstanding) {
+        return notify("Accepted plus rejected units exceed the reconciled outstanding quantity for " + (activeOrderLines.find(x=>x.id===row.dataset.poItem)?.product_name || "this PO line") + ". Refresh the PO ledger before retrying.", "error");
       }
       if (accepted + rejected > 0) {
         const original = activeOrderLines.find(x=>x.id===row.dataset.poItem);
