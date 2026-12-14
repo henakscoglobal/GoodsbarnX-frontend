@@ -331,6 +331,335 @@
     }
   </style>
 </head>
+    <!-- ====================================================================
+       UNIFIED THEME — Gold Ledger applied to the whole app
+       Maps the auth screen's palette (--au-*) onto the app's common
+       semantic tokens so the login, market, profile, and every screen
+       in between share one visual language.
+       Loaded after all linked CSS, so overrides win by cascade.
+       ==================================================================== -->
+  <style id="gbx-unified-theme">
+  :root {
+    /* ── Gold Ledger palette (identical to js/auth.js) ──────────────── */
+    --au-ink:      #06100d;
+    --au-ink2:     #0b1a16;
+    --au-panel:    rgba(255,255,255,.045);
+    --au-panel2:   rgba(255,255,255,.07);
+    --au-line:     rgba(226,203,140,.16);
+    --au-line2:    rgba(226,203,140,.34);
+    --au-ivory:    #f7f2e7;
+    --au-muted:    #9fb3ab;
+    --au-gold:     #d8b35a;
+    --au-gold-hi:  #f2d98f;
+    --au-gold-lo:  #b38b36;
+    --au-em:       #10b981;
+    --au-em-deep:  #047857;
+    --au-danger:   #f87171;
+    --au-serif:    'Fraunces', Georgia, 'Times New Roman', serif;
+    --au-sans:     'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --au-mono:     'DM Mono', ui-monospace, monospace;
+
+    /* ── App tokens → mapped to Gold Ledger ─────────────────────────── */
+    --bg:          var(--au-ink);
+    --bg-2:        var(--au-ink2);
+    --background:  var(--au-ink);
+    --paper:       var(--au-ink);
+    --ink:         var(--au-ivory);
+    --text:        var(--au-ivory);
+    --text-1:      var(--au-ivory);
+    --text-2:      var(--au-muted);
+    --text-muted:  var(--au-muted);
+    --fg:          var(--au-ivory);
+    --muted:       var(--au-muted);
+    --surface:     var(--au-panel);
+    --surface-1:   var(--au-panel);
+    --surface-2:   var(--au-panel2);
+    --panel:       var(--au-panel);
+    --panel-2:     var(--au-panel2);
+    --card:        var(--au-panel);
+    --card-bg:     var(--au-panel);
+    --card-border: var(--au-line);
+    --border:      var(--au-line);
+    --border-1:    var(--au-line);
+    --border-2:    var(--au-line2);
+    --line:        var(--au-line);
+    --rule:        var(--au-line);
+    --divider:     var(--au-line);
+    --gold:        var(--au-gold);
+    --gold-hi:     var(--au-gold-hi);
+    --gold-lo:     var(--au-gold-lo);
+    --accent:      var(--au-gold);
+    --accent-hi:   var(--au-gold-hi);
+    --accent-lo:   var(--au-gold-lo);
+    --primary:     var(--au-gold);
+    --brand:       var(--au-gold);
+    --ok:          var(--au-em);
+    --success:     var(--au-em);
+    --good:        var(--au-em);
+    --danger:      var(--au-danger);
+    --error:       var(--au-danger);
+    --bad:         var(--au-danger);
+    --serif:       var(--au-serif);
+    --sans:        var(--au-sans);
+    --mono:        var(--au-mono);
+    --radius:      14px;
+    --radius-sm:   10px;
+    --radius-lg:   20px;
+  }
+
+  /* ── Base canvas — applies whether auth-active is on or off ──────── */
+  body,
+  body.auth-active {
+    background-color: var(--au-ink);
+    color: var(--au-ivory);
+    font-family: var(--au-sans);
+  }
+  body::before,
+  body.auth-active::before {
+    background:
+      radial-gradient(900px 600px at 8% -10%, rgba(16,185,129,.16), transparent 60%),
+      radial-gradient(700px 520px at 100% 105%, rgba(216,179,90,.11), transparent 60%),
+      linear-gradient(180deg, #06100d, #08140f 60%, #050d0a);
+  }
+
+  /* ── Header ──────────────────────────────────────────────────────── */
+  #app .top {
+    background: rgba(6,16,13,.78);
+    border-bottom: 1px solid var(--au-line);
+    backdrop-filter: blur(10px);
+  }
+  #app .brand-name {
+    font-family: var(--au-serif);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--au-ivory);
+  }
+  #app .brand-sub {
+    color: var(--au-gold);
+    letter-spacing: 0.16em;
+    opacity: 0.85;
+  }
+  .logout-btn {
+    border: 1px solid var(--au-line2);
+    border-radius: 99px;
+    color: var(--au-ivory);
+    background: var(--au-panel);
+    padding: 6px 14px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color .2s, background .2s;
+  }
+  .logout-btn:hover {
+    border-color: var(--au-gold);
+    background: var(--au-panel2);
+  }
+
+  /* ── Bottom navigation ──────────────────────────────────────────── */
+  #app .bottom {
+    background: rgba(6,16,13,.86);
+    border-top: 1px solid var(--au-line);
+    backdrop-filter: blur(10px);
+  }
+  #app .nav-item {
+    color: var(--au-muted);
+    transition: color .2s ease;
+  }
+  #app .nav-item.active,
+  #app .nav-item:hover {
+    color: var(--au-gold-hi);
+  }
+  #app .nav-badge {
+    background: var(--au-gold);
+    color: #1b1406;
+    font-weight: 700;
+  }
+
+  /* ── Hero band ──────────────────────────────────────────────────── */
+  #app .hero {
+    background:
+      radial-gradient(600px 380px at 15% 0%, rgba(16,185,129,.20), transparent 60%),
+      linear-gradient(160deg, rgba(11,26,22,.92), rgba(6,16,13,.96));
+    border: 1px solid var(--au-line);
+    border-radius: var(--radius-lg);
+  }
+  #app .hero-eyebrow {
+    color: var(--au-gold);
+    font-family: var(--au-mono);
+    letter-spacing: 0.20em;
+  }
+  #app .hero-headline {
+    font-family: var(--au-serif);
+    color: var(--au-ivory);
+    letter-spacing: -0.025em;
+  }
+  #app .hero-headline em {
+    color: var(--au-gold-hi);
+    font-style: italic;
+  }
+  #app .trust-strip .n {
+    color: var(--au-gold-hi);
+    font-family: var(--au-mono);
+  }
+  #app .trust-strip .t { color: var(--au-muted); }
+  #app .clock-seal .seal-ring .bg { stroke: var(--au-line); }
+  #app .clock-seal .seal-ring .fg { stroke: var(--au-gold); }
+  #app .clock-seal .num { color: var(--au-gold-hi); }
+
+  /* ── Search & filters ───────────────────────────────────────────── */
+  #app .search-bar-wrap {
+    background: var(--au-panel);
+    border: 1px solid var(--au-line);
+    border-radius: var(--radius);
+    color: var(--au-muted);
+  }
+  #app .search-bar-wrap:focus-within {
+    border-color: var(--au-gold);
+    box-shadow: 0 0 0 4px rgba(216,179,90,.14);
+    background: var(--au-panel2);
+  }
+  #app .search-bar-wrap input {
+    background: transparent;
+    color: var(--au-ivory);
+    font-family: var(--au-sans);
+  }
+  #app .adv-filter-select {
+    background: var(--au-panel);
+    border: 1px solid var(--au-line);
+    border-radius: var(--radius-sm);
+    color: var(--au-ivory);
+    font-family: var(--au-sans);
+  }
+  #app .adv-filter-select:focus {
+    border-color: var(--au-gold);
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(216,179,90,.14);
+  }
+
+  /* ── Category cards ─────────────────────────────────────────────── */
+  #app .category-card {
+    background: var(--au-panel);
+    border: 1px solid var(--au-line);
+    border-radius: var(--radius-sm);
+    color: var(--au-ivory);
+    transition: border-color .2s, background .2s, transform .15s;
+  }
+  #app .category-card:hover {
+    border-color: var(--au-gold);
+    background: var(--au-panel2);
+    transform: translateY(-1px);
+  }
+  #app .category-card.active {
+    border-color: var(--au-gold);
+    background: linear-gradient(180deg, rgba(216,179,90,.20), rgba(216,179,90,.06));
+    color: var(--au-gold-hi);
+  }
+
+  /* ── Cards & lists ──────────────────────────────────────────────── */
+  #app .card,
+  #app .manifest,
+  #app .listing-card,
+  #app .distributor-card,
+  #app .buyer-card {
+    background: var(--au-panel);
+    border: 1px solid var(--au-line);
+    border-radius: var(--radius);
+    color: var(--au-ivory);
+  }
+
+  /* ── Buttons ────────────────────────────────────────────────────── */
+  #app .submit-btn,
+  .sheet .submit-btn {
+    background: linear-gradient(180deg, var(--au-gold-hi), var(--au-gold) 55%, var(--au-gold-lo));
+    color: #1b1406;
+    border: 0;
+    border-radius: var(--radius);
+    font-family: var(--au-sans);
+    font-weight: 800;
+    box-shadow: 0 14px 34px -10px rgba(216,179,90,.55),
+                inset 0 1px 0 rgba(255,255,255,.55),
+                inset 0 -2px 0 rgba(0,0,0,.12);
+    transition: transform .15s, box-shadow .25s;
+  }
+  #app .submit-btn:hover,
+  .sheet .submit-btn:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 18px 40px -10px rgba(216,179,90,.7),
+                inset 0 1px 0 rgba(255,255,255,.55),
+                inset 0 -2px 0 rgba(0,0,0,.12);
+  }
+  #app .cancel-btn,
+  .sheet .cancel-btn {
+    background: transparent;
+    border: 1px solid var(--au-line2);
+    color: var(--au-ivory);
+    border-radius: var(--radius);
+    font-family: var(--au-sans);
+    font-weight: 600;
+  }
+  #app .cancel-btn:hover,
+  .sheet .cancel-btn:hover {
+    border-color: var(--au-gold);
+    background: var(--au-panel2);
+  }
+
+  /* ── Modals / bottom sheets ─────────────────────────────────────── */
+  .sheet {
+    background: #0b1a16;
+    border-top: 1px solid var(--au-line2);
+    color: var(--au-ivory);
+  }
+  .sheet h3 {
+    font-family: var(--au-serif);
+    color: var(--au-ivory);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+  .sheet .sub { color: var(--au-muted); }
+  .sheet-handle { background: var(--au-line2); }
+
+  /* ── Forms ──────────────────────────────────────────────────────── */
+  .field label { color: var(--au-muted); }
+  .field input,
+  .field select,
+  .field textarea {
+    background: var(--au-panel);
+    border: 1px solid var(--au-line);
+    border-radius: var(--radius-sm);
+    color: var(--au-ivory);
+    font-family: var(--au-sans);
+  }
+  .field input:focus,
+  .field select:focus,
+  .field textarea:focus {
+    border-color: var(--au-gold);
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(216,179,90,.14);
+  }
+
+  /* ── Section labels ─────────────────────────────────────────────── */
+  #app .section-label {
+    color: var(--au-gold);
+    font-family: var(--au-mono);
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    opacity: 0.9;
+  }
+
+  /* ── Tabs / pills ───────────────────────────────────────────────── */
+  .tier-opt {
+    background: var(--au-panel);
+    border: 1px solid var(--au-line);
+    color: var(--au-muted);
+    border-radius: 99px;
+  }
+  .tier-opt.active {
+    background: linear-gradient(180deg, rgba(216,179,90,.20), rgba(216,179,90,.08));
+    border-color: var(--au-gold);
+    color: var(--au-gold-hi);
+  }
+  </style>
+</head>
 <body class="auth-active auth-booting">
 
   <!-- ====================================================================
