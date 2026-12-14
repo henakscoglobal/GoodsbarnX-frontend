@@ -20,6 +20,10 @@
   let orders = [];
   let receipts = [];
   let receiptLedgerReady = false;
+  let orderEvents = [];
+  let orderEventsReady = false;
+  let orderEventsError = "";
+  let eventActors = {};
   let activeOrder = null;
   let activeOrderLines = [];
   let busy = false;
@@ -143,6 +147,19 @@
     return data || [];
   }
 
+  async function fetchOrderEvents(client, rows) {
+    const ids = [...new Set(rows.map(row => row.id).filter(Boolean))];
+    if (!ids.length) return [];
+    const {data,error} = await client.from("purchase_order_events")
+      .select("id,po_id,event_type,actor_id,created_at")
+      .in("po_id", ids)
+      .order("created_at", {ascending:true})
+      .order("id", {ascending:true})
+      .limit(1500);
+    if (error) throw new Error("Procurement event ledger: " + error.message);
+    return data || [];
+  }
+
   async function fetchReceipts(client) {
     const {data,error} = await client.rpc("list_procurement_receipts", {p_po_id:null});
     if (error) throw new Error("Receipt ledger: " + error.message);
@@ -220,12 +237,46 @@
     </article>`;
   }
 
+  function eventLabel(type) {
+    const known = {
+      "po.created": "Purchase order issued",
+      "po.partially_received": "Partial receipt posted",
+      "po.received": "Purchase order fully accounted",
+      "po.receipt_reversed": "Receipt reversal recorded"
+    };
+    return known[String(type || "").toLowerCase()] || "Procurement event";
+  }
+
+  function eventTrace(order) {
+    if (!orderEventsReady) {
+      return `<div class="gbx-proc-event-unavailable">EVENT TRACE UNAVAILABLE · ${esc(orderEventsError || "The event ledger could not be read.")}</div>`;
+    }
+    const rows = orderEvents.filter(e => e.po_id === order.id);
+    if (!rows.length) return `<div class="gbx-proc-event-empty">No event rows were returned for this purchase order. This is not evidence that no activity occurred.</div>`;
+    return `<ol class="gbx-proc-event-list">${rows.map((e,index) => {
+      const actor = eventActors[e.actor_id];
+      const actorName = actor ? (actor.business_name || actor.full_name || shortId(actor.id)) : (e.actor_id ? `Account ${shortId(e.actor_id)}` : "System / unassigned actor");
+      const rawType = String(e.event_type || "unknown event");
+      return `<li class="gbx-proc-event-row">
+        <span class="gbx-proc-event-node" aria-hidden="true"></span>
+        <div class="gbx-proc-event-content">
+          <div class="gbx-proc-event-top"><b>${esc(eventLabel(rawType))}</b><time>${esc(new Date(e.created_at).toLocaleString("en-NG",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}))}</time></div>
+          <div class="gbx-proc-event-meta"><code>${esc(rawType)}</code><span>ACTOR · ${esc(actorName)}</span><span>SEQ ${String(index+1).padStart(2,"0")}</span></div>
+        </div>
+      </li>`;
+    }).join("")}</ol>`;
+  }
+
   function orderCard(order) {
     const mineAsReceiver = order.receiving_owner_id === uid();
     const canReceive = mineAsReceiver && ["CONFIRMED","PARTIALLY_RECEIVED"].includes(String(order.status || "").toUpperCase());
-    return `<article class="gbx-proc-order">
-      <div class="gbx-proc-order-main"><span class="gbx-proc-index">${esc(order.po_reference || "PURCHASE ORDER")} / ${shortId(order.id)}</span><h3>${esc(order.po_reference || "Purchase order")}</h3><small>Created ${date(order.created_at)} · Destination ${shortId(order.receiving_owner_id)}</small></div>
-      <div class="gbx-proc-order-side">${badge(order.status)}<strong>${money(order.total_amount)}</strong>${canReceive ? `<button class="gbx-proc-action" data-proc-action onclick="window.gbxProcurementOpenReceipt('${esc(order.id)}')">Open receiving desk ↗</button>` : ""}</div>
+    const eventCount = orderEventsReady ? orderEvents.filter(e=>e.po_id===order.id).length : null;
+    return `<article class="gbx-proc-order gbx-proc-order-v14">
+      <div class="gbx-proc-order-core">
+        <div class="gbx-proc-order-main"><span class="gbx-proc-index">${esc(order.po_reference || "PURCHASE ORDER")} / ${shortId(order.id)}</span><h3>${esc(order.po_reference || "Purchase order")}</h3><small>Created ${date(order.created_at)} · Destination ${shortId(order.receiving_owner_id)}</small></div>
+        <div class="gbx-proc-order-side">${badge(order.status)}<strong>${money(order.total_amount)}</strong>${canReceive ? `<button class="gbx-proc-action" data-proc-action onclick="window.gbxProcurementOpenReceipt('${esc(order.id)}')">Open receiving desk ↗</button>` : ""}</div>
+      </div>
+      <details class="gbx-proc-event-drawer"><summary><span>PROCUREMENT EVENT TRACE</span><b>${eventCount === null ? "READ PENDING" : `${eventCount} RECORDED`}</b><i>＋</i></summary>${eventTrace(order)}</details>
     </article>`;
   }
 
@@ -244,10 +295,16 @@
         fetchPools(client), fetchOrders(client),
         fetchReceipts(client).then(rows=>({rows,error:null})).catch(error=>({rows:[],error:error.message}))
       ]);
+      const eventResult = await fetchOrderEvents(client, orderRows)
+        .then(rows=>({rows,error:null}))
+        .catch(error=>({rows:[],error:error.message}));
       pools = poolRows;
       orders = orderRows;
       receipts = receiptResult.rows;
       receiptLedgerReady = !receiptResult.error;
+      orderEvents = eventResult.rows;
+      orderEventsReady = !eventResult.error;
+      orderEventsError = eventResult.error || "";
       const [productResult, retailerResult] = await Promise.all([
         fetchPoolProducts(client, pools),
         fetchRetailers(client).then(ids=>({ids,error:null})).catch(error=>({ids:[],error:error.message}))
@@ -256,6 +313,9 @@
       const profileIds = [...new Set([...retailerIds, ...pools.map(p=>p.receiving_owner_id), ...orders.map(o=>o.receiving_owner_id)].filter(Boolean))];
       const profileResult = await fetchProfiles(client, profileIds);
       const profiles = profileResult.map;
+      const actorIds = [...new Set(orderEvents.map(e=>e.actor_id).filter(Boolean))];
+      const actorProfileResult = await fetchProfiles(client, actorIds);
+      eventActors = actorProfileResult.error ? {} : actorProfileResult.map;
       const eligibleRetailerIds = retailerIds.filter(id => profiles[id] && String(profiles[id].role || "").toLowerCase() === "retailer");
       const visiblePools = pools.filter(p => p.principal_id === uid() || p.distributor_id === uid() || p.receiving_owner_id === uid());
       const visibleOrders = orders.filter(o => o.principal_id === uid() || o.distributor_id === uid() || o.receiving_owner_id === uid());
@@ -282,13 +342,15 @@
         });
       });
       $("proc-last-refresh").textContent = "Updated " + new Date().toLocaleTimeString("en-NG",{hour:"2-digit",minute:"2-digit"});
-      window.__gbxProcurement = {pools,orders};
+      window.__gbxProcurement = {pools,orders,receipts,orderEvents,orderEventsReady};
       const limitations = [];
       if (retailerResult.error) limitations.push("Retailer directory unavailable: " + retailerResult.error + ". Receiving-owner assignment is disabled until this read succeeds.");
       if (profileResult.error) limitations.push("Account names/roles could not be verified: " + profileResult.error + ". No receiving account can be selected.");
       if (!retailerResult.error && !profileResult.error && eligibleRetailerIds.length === 0) limitations.push("No active retailer inventory account with a readable retailer profile is available to designate. Assignment remains unavailable; no synthetic recipient is offered.");
       if (productResult.error) limitations.push("Product names could not be loaded: " + productResult.error + ". Pool identity is incomplete.");
       if (receiptResult.error) limitations.push("Receipt history is unavailable: " + receiptResult.error + ". Reversal controls remain disabled.");
+      if (eventResult.error) limitations.push("Procurement event trace is unavailable: " + eventResult.error + ". PO operational history is not being inferred.");
+      if (actorProfileResult.error) limitations.push("Event actor names are unavailable; the trace displays account identifiers instead.");
       if (limitations.length) notify(limitations.join(" "), "error");
       if (reconciliationRequired) {
         reconciliationRequired = false;
