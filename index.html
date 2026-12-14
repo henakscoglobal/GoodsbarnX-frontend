@@ -16,8 +16,9 @@
   <style>
     /* =====================================================================
        AUTHENTICATION — "Industrial Elegance"  (V1.8.2.7)
-       Every rule is scoped to #auth-shell or body.auth-* so nothing here
-       can leak into the main app's styles.
+       NOTE: as of auth.js v1.9.0 (Gold Ledger merge), this stylesheet is
+       injected and then disabled by js/auth.js automatically. It is kept
+       here only as a defensive fallback if auth.js fails to mount.
        ===================================================================== */
 
     :root {
@@ -142,7 +143,6 @@
       color: var(--auth-text-muted); margin: 0 0 2rem 0; font-size: 0.95rem;
     }
 
-    /* 5-Role switcher */
     #auth-shell .role-switcher {
       display: flex;
       background: var(--auth-surface);
@@ -185,7 +185,7 @@
     }
 
     #auth-shell .form-group { margin-bottom: 1.25rem; position: relative; }
-    
+
     #auth-shell .role-fields {
       opacity: 0; pointer-events: none; visibility: hidden; height: 0; overflow: hidden;
       transition: opacity 0.3s ease;
@@ -322,7 +322,7 @@
       text-align: center; margin-bottom: 1.25rem; display: none;
     }
     #auth-shell .auth-notice:not(:empty) { display: block; }
-    
+
     @keyframes gbx-shake {
       10%, 90% { transform: translate3d(-1px, 0, 0); }
       20%, 80% { transform: translate3d(2px, 0, 0); }
@@ -335,6 +335,9 @@
 
   <!-- ====================================================================
        AUTH SHELL
+       Populated at runtime by js/auth.js (Gold Ledger build). The markup
+       below is the legacy fallback — it will be replaced on load, and
+       only remains visible if js/auth.js fails to mount.
        ==================================================================== -->
   <div id="auth-shell">
     <div class="auth-hero">
@@ -356,7 +359,6 @@
           </div>
         </div>
 
-        <!-- SIGNUP VIEW -->
         <div id="signup-view">
           <div class="auth-header">
             <h1>Create your Trade Profile</h1>
@@ -390,7 +392,6 @@
               </div>
             </div>
 
-            <!-- Distributor Fields -->
             <div id="role-fields-distributor" class="role-fields">
               <div class="form-group">
                 <div class="input-wrapper">
@@ -406,7 +407,6 @@
               </div>
             </div>
 
-            <!-- Agent Fields -->
             <div id="role-fields-agent" class="role-fields">
               <div class="form-group">
                 <div class="input-wrapper">
@@ -416,7 +416,6 @@
               </div>
             </div>
 
-            <!-- Retailer Fields -->
             <div id="role-fields-retailer" class="role-fields">
               <div class="form-group">
                 <div class="input-wrapper">
@@ -440,7 +439,6 @@
               </div>
             </div>
 
-            <!-- Consumer Fields -->
             <div id="role-fields-consumer" class="role-fields">
               <div class="form-group">
                 <div class="input-wrapper">
@@ -486,7 +484,6 @@
           <button type="button" class="auth-guest-link" onclick="continueAsGuest()">Continue browsing without an account</button>
         </div>
 
-        <!-- LOGIN VIEW -->
         <div id="login-view" style="display:none;">
           <div class="auth-header">
             <h1>Welcome back</h1>
@@ -548,7 +545,7 @@
   </div>
 
   <!-- ====================================================================
-       THE MAIN APP
+       THE MAIN APP (unchanged)
        ==================================================================== -->
   <div id="app" style="display:none;">
     <div class="status-bar"></div>
@@ -883,7 +880,7 @@
         + Add Product to Shelf
       </button>
     </div>
-    
+
     <nav class="bottom">
       <div class="nav-item active" id="nav-market" onclick="showScreen('market')">
         <span class="ic"><svg class="gbx-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18l-1.4 10.1A2 2 0 0 1 17.6 21H6.4a2 2 0 0 1-2-1.9L3 9z"/><path d="M8.5 9V7a3.5 3.5 0 0 1 7 0v2"/><path d="M3 9h18"/></svg></span>Market
@@ -919,7 +916,7 @@
   </div>
 
   <!-- ====================================================================
-       MODALS
+       MODALS (unchanged)
        ==================================================================== -->
   <div class="sheet-overlay" id="inquiry-modal">
     <div class="sheet">
@@ -970,18 +967,18 @@
       <div class="sheet-handle"></div>
       <h3>Add to Shelf</h3>
       <div class="sub">Search the master catalog and set your local retail price.</div>
-      
+
       <div class="field">
         <label>Search Master Catalog</label>
         <input type="text" id="ri-search-input" placeholder="Search product name, brand…" oninput="riSearchMasterCatalog(this.value)" />
       </div>
-      
+
       <div id="ri-search-results"></div>
 
       <div id="ri-price-form" style="display:none; margin-top:20px; border-top:1px solid var(--border); padding-top:16px;">
         <div id="ri-selected-product-name" style="font-weight:700; margin-bottom:12px; font-size:14px;"></div>
         <input type="hidden" id="ri-selected-product-id" />
-        
+
         <div class="field">
           <label>Retail Price per unit (₦)</label>
           <input type="number" step="0.01" id="ri-input-price" placeholder="e.g. 5000" />
@@ -990,7 +987,7 @@
           <label>Initial Stock Quantity</label>
           <input type="number" id="ri-input-stock" value="10" />
         </div>
-        
+
         <button class="submit-btn" id="ri-save-btn" onclick="riAddProductToShelf()">Add to Shelf</button>
         <div class="status-msg" id="ri-add-status"></div>
       </div>
@@ -998,7 +995,7 @@
       <button class="cancel-btn" onclick="closeAddRetailProductModal()">Cancel</button>
     </div>
   </div>
-  
+
   <div class="sheet-overlay" id="add-product-modal">
     <div class="sheet">
       <div class="sheet-handle"></div>
@@ -1229,112 +1226,13 @@
     </div>
   </div>
 
-  <!-- AUTH UI LOGIC -->
+  <!-- ====================================================================
+       AUTH BOOT — fallback reveal timer.
+       All auth UI logic now lives in js/auth.js (Gold Ledger build). This
+       only removes body.auth-booting if auth.js somehow fails to mount.
+       ==================================================================== -->
   <script>
     setTimeout(function () { document.body.classList.remove('auth-booting'); }, 5000);
-
-    var GBX_EYE_ON  = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
-    var GBX_EYE_OFF = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
-
-    function gbxSubmit(e, kind) {
-      e.preventDefault();
-      var fn = kind === 'login' ? window.handleLogin : window.handleSignup;
-      if (typeof fn === 'function') {
-        fn(e);
-      } else {
-        var el = document.getElementById(kind === 'login' ? 'login-error' : 'auth-error');
-        if (el) el.textContent = 'The sign-in module did not load. Please refresh the page and try again.';
-      }
-      return false;
-    }
-
-    function gbxOAuth(provider) {
-      var el = document.getElementById('login-error');
-      if (el) el.textContent = provider + ' sign-in is not enabled yet. Please use your email and password.';
-    }
-
-    // Extended Role Switcher
-    function setAuthRole(role) {
-      try { selectedSignupRole = role; } catch (e) { /* app.js not ready */ }
-
-      var slider = document.getElementById('role-slider');
-      var index = ['buyer', 'distributor', 'agent', 'retailer', 'consumer'].indexOf(role);
-      if (slider) slider.style.transform = 'translateX(' + (index * 100) + '%)';
-
-      document.querySelectorAll('#auth-shell .role-btn').forEach(function (b) {
-        b.classList.toggle('active', b.getAttribute('data-role') === role);
-      });
-
-      document.querySelectorAll('#auth-shell .role-fields').forEach(function (el) {
-        el.classList.remove('active');
-      });
-
-      var target = document.getElementById('role-fields-' + role);
-      if (target) target.classList.add('active');
-    }
-
-    function showLoginView() {
-      document.getElementById('signup-view').style.display = 'none';
-      document.getElementById('login-view').style.display = 'block';
-      var e = document.getElementById('login-error'); if (e) e.textContent = '';
-    }
-    function showSignupView() {
-      document.getElementById('login-view').style.display = 'none';
-      document.getElementById('signup-view').style.display = 'block';
-      var n = document.getElementById('login-notice'); if (n) n.textContent = '';
-      var e = document.getElementById('auth-error'); if (e) e.textContent = '';
-    }
-
-    function gbxMark(wrapper, state) {
-      wrapper.classList.remove('success', 'error');
-      if (state) wrapper.classList.add(state);
-    }
-    function validateName(input) {
-      var w = input.closest('.input-wrapper');
-      var v = input.value.trim();
-      gbxMark(w, v.length === 0 ? null : (v.length >= 2 ? 'success' : 'error'));
-    }
-    function validateEmail(input) {
-      var w = input.closest('.input-wrapper');
-      var v = input.value.trim();
-      gbxMark(w, v.length === 0 ? null : (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? 'success' : 'error'));
-    }
-    function validatePhone(input) {
-      var w = input.closest('.input-wrapper');
-      var d = input.value.replace(/\D/g, '');
-      if (d.length > 10 && d.indexOf('234') === 0) d = d.slice(3);
-      if (d.length === 11 && d.charAt(0) === '0') d = d.slice(1);
-      gbxMark(w, input.value.length === 0 ? null : (d.length === 10 ? 'success' : 'error'));
-    }
-    function validatePassword(input) {
-      var bar = document.getElementById('pw-strength');
-      var val = input.value;
-      var strength = 0;
-      if (val.length >= 8) strength++;
-      if (/[A-Z]/.test(val)) strength++;
-      if (/[0-9]/.test(val)) strength++;
-      if (/[^A-Za-z0-9]/.test(val)) strength++;
-
-      bar.style.width = ((strength / 4) * 100) + '%';
-      if (strength <= 1) bar.style.background = 'var(--auth-error)';
-      else if (strength === 2) bar.style.background = '#F59E0B';
-      else if (strength === 3) bar.style.background = '#10B981';
-      else bar.style.background = '#047857';
-
-      var confirm = document.getElementById('auth-password-confirm');
-      if (confirm && confirm.value.length) validateConfirmPassword(confirm);
-    }
-    function validateConfirmPassword(input) {
-      var pw = document.getElementById('auth-password').value;
-      var w = input.closest('.input-wrapper');
-      gbxMark(w, input.value.length === 0 ? null : (input.value === pw ? 'success' : 'error'));
-    }
-    function togglePasswordVisibility(inputId, btn) {
-      var input = document.getElementById(inputId);
-      if (!input) return;
-      if (input.type === 'password') { input.type = 'text';     btn.innerHTML = GBX_EYE_OFF; }
-      else                           { input.type = 'password'; btn.innerHTML = GBX_EYE_ON; }
-    }
   </script>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -1342,7 +1240,7 @@
 
   <script src="js/config.js"></script>
   <script src="js/ui.js"></script>
-  <script src="js/auth.js?v=1.8.2.7"></script>
+  <script src="js/auth.js?v=1.9.0"></script>
   <script src="js/market.js?v=1.8.2.8-mkt11"></script>
   <script src="js/consumer-storefront.js?v=1.8.2.8"></script>
   <script src="js/retailer-inventory.js?v=1.9.1"></script>
@@ -1370,15 +1268,26 @@
   <script src="js/integration.js?v=1.8.2.6-f14"></script>
   <script src="js/app.js?v=1.8.2.7"></script>
 
+  <!-- ====================================================================
+       GUEST MODE — add a "Log in" button to the header after guest
+       browsing, wired to the merged auth.js APIs.
+       ==================================================================== -->
   <script>
     (function () {
+      window.gbxOpenLoginFromGuest = function () {
+        if (window.__gbxAuthUi && window.__gbxAuthUi.open) window.__gbxAuthUi.open();
+        if (typeof window.showLoginView === 'function') window.showLoginView();
+        var a = document.getElementById('app');
+        if (a) a.style.display = 'none';
+      };
+
       var original = window.continueAsGuest;
       if (typeof original !== 'function') return;
       window.continueAsGuest = function () {
         original();
         var holder = document.getElementById('logout-btn-holder');
-        if (holder && typeof window.showAuthShell === 'function') {
-          holder.innerHTML = '<span class="logout-btn" onclick="showAuthShell(\'login\')">Log in</span>';
+        if (holder) {
+          holder.innerHTML = '<span class="logout-btn" onclick="gbxOpenLoginFromGuest()">Log in</span>';
         }
       };
     })();
@@ -1409,8 +1318,6 @@
 
   <!-- ====================================================================
        BOOT DIAGNOSTICS — gated by ?diag=1 or ?diag=retail
-       Reports which modules loaded, which DOM targets exist, and what
-       the current user role resolves to. Fails loudly instead of silently.
        ==================================================================== -->
   <script>
     (function bootDiagnostics() {
@@ -1445,7 +1352,6 @@
         const passes = [];
         const warns = [];
 
-        // Wait for user to resolve
         const ready = () =>
           typeof currentUser !== "undefined" &&
           (currentUser || window.goodsbarnxAuthContext?.ready);
@@ -1460,7 +1366,6 @@
           summary: null
         };
 
-        // 1. Module loading
         EXPECTED.forEach(function (m) {
           var ok = typeof window[m.fn] === "function";
           report.modules.push({ file: m.name, fn: m.fn, loaded: ok });
@@ -1468,7 +1373,6 @@
           else fails.push("✗ MISSING " + m.fn + " — " + m.name + " did not load");
         });
 
-        // 2. DOM targets
         DOM_TARGETS.forEach(function (sel) {
           var present = !!document.querySelector(sel);
           report.dom.push({ selector: sel, present: present });
@@ -1476,7 +1380,6 @@
           else fails.push("✗ DOM MISSING " + sel);
         });
 
-        // 3. User / role
         var u = (typeof currentUser !== "undefined") ? currentUser : null;
         report.user = u ? { id: u.id, role: u.role, email: u.email || null } : null;
 
@@ -1488,7 +1391,6 @@
           passes.push("✓ User role: " + u.role);
         }
 
-        // 4. Nav visibility
         var navRetail = document.getElementById("nav-retail");
         if (navRetail) {
           var visible = navRetail.style.display !== "none" && getComputedStyle(navRetail).display !== "none";
@@ -1503,7 +1405,6 @@
           fails: fails.length
         };
 
-        // ── Console output ────────────────────────────────────────────
         console.log("%c[GBX DIAGNOSTICS]%c " + fails.length + " fails · " + warns.length + " warnings · " + passes.length + " passes",
           "color:#10B981;font-weight:700", "color:inherit");
 
@@ -1518,7 +1419,6 @@
         console.log("[GBX DIAGNOSTICS] raw report:", report);
         window.__gbxDiagReport = report;
 
-        // ── Visible overlay so mobile users see it too ────────────────
         var panel = document.createElement("div");
         panel.id = "gbx-diag-panel";
         panel.style.cssText =
@@ -1546,7 +1446,6 @@
         document.body.appendChild(panel);
       }
 
-      // Wait for auth to settle (up to 8s), then run
       const t0 = Date.now();
       (function poll() {
         if (ready()) return run();
