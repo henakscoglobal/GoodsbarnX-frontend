@@ -163,3 +163,111 @@
   .gbx-proc-event-top {display:block;}
   .gbx-proc-event-top time {display:block;margin-top:4px;}
 }
+
+/* ========================================================================
+   V1.5.0 — ELITE PROCUREMENT COMMAND SURFACE
+   Flat operational registers; no card grid, ornamental panels or fake charts.
+   ======================================================================== */
+#screen-procurement { padding:0 0 42px; background:#0c120e; }
+#screen-procurement .gbx-proc-shell { max-width:1180px; padding:0 22px 34px; color:#f2f3eb; }
+#screen-procurement .gbx-proc-hero { margin:0 -22px 22px; padding:22px 26px 0; background:linear-gradient(112deg,#111c15 0%,#0e1712 58%,#111a14 100%); border-bottom:1px solid rgba(104,206,151,.25); }
+#screen-procurement .gbx-proc-hero:after { display:none; }
+#screen-procurement .gbx-proc-overline { font-size:9px; letter-spacing:.16em; }
+#screen-procurement .gbx-proc-version { margin-left:auto; color:rgba(242,243,235,.35); font-size:8px; }
+#screen-procurement .gbx-proc-hero-row { align-items:flex-end; max-width:1128px; margin:0 auto; }
+#screen-procurement .gbx-proc-hero h1 { margin:27px 0 10px; font-size:clamp(36px,6vw,58px); letter-spacing:-.065em; }
+#screen-procurement .gbx-proc-hero p { max-width:510px; font-size:12px; }
+#screen-procurement .gbx-proc-hero-mark { width:70px; height:70px; flex-basis:70px; border-radius:2px; transform:none; font-size:34px; }
+#screen-procurement .gbx-proc-command-nav { display:flex; gap:0; overflow-x:auto; margin:25px -26px 0; padding:0 26px; border-top:1px solid rgba(242,243,235,.08); scrollbar-width:thin; }
+#screen-procurement .gbx-proc-command-nav a { flex:0 0 auto; padding:13px 18px 12px 0; margin-right:24px; color:rgba(242,243,235,.48); text-decoration:none; font:600 8px "DM Mono",monospace; letter-spacing:.12em; border-bottom:2px solid transparent; }
+#screen-procurement .gbx-proc-command-nav a:hover,#screen-procurement .gbx-proc-command-nav a:focus { color:#7cdda7; border-color:#55d996; }
+#screen-procurement .gbx-proc-hero-foot { max-width:1128px; margin:0 auto; padding:10px 0 12px; }
+#screen-procurement .gbx-proc-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; margin:0 0 35px; border-top:1px solid rgba(242,243,235,.13); border-bottom:1px solid rgba(242,243,235,.13); background:transparent; }
+#screen-procurement .gbx-proc-metric { padding:13px 18px 12px 0; border:0; border-radius:0; background:transparent; }
+#screen-procurement .gbx-proc-metric + .gbx-proc-metric { padding-left:20px; border-left:1px solid rgba(242,243,235,.12); }
+#screen-procurement .gbx-proc-metric>span { font-size:8px; letter-spacing:.14em; color:rgba(242,243,235,.42); }
+#screen-procurement .gbx-proc-metric strong { margin:5px 0 2px; color:#7cdda7; font-size:23px; }
+#screen-procurement .gbx-proc-metric small { font-size:8px; }
+#screen-procurement .gbx-proc-section { margin:0 0 38px; scroll-margin-top:14px; }
+#screen-procurement .gbx-proc-section-head { align-items:flex-end; margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid rgba(242,243,235,.17); }
+#screen-procurement .gbx-proc-section-head h2 { font-size:clamp(20px,3vw,27px); letter-spacing:-.045em; }
+#screen-procurement .gbx-proc-section-head p { font-size:10px; }
+#screen-procurement .gbx-proc-refresh { border-radius:2px; padding:9px 13px; background:transparent; border-color:rgba(124,221,167,.4); color:#8de0b0; }
+/* Demand rows: each record is a ruled register line, not a tile. */
+#screen-procurement .gbx-proc-pool-list,#screen-procurement .gbx-proc-order-list { display:block; border-top:1px solid rgba(242,243,235,.12); }
+#screen-procurement .gbx-proc-pool { display:grid; grid-template-columns:minmax(145px,1.2fr) minmax(130px,1fr) minmax(190px,1.2fr) minmax(190px,1fr); gap:12px 18px; align-items:center; padding:16px 4px; border:0; border-bottom:1px solid rgba(242,243,235,.11); border-radius:0; background:transparent; }
+#screen-procurement .gbx-proc-pool-top { grid-column:1; grid-row:1; justify-content:flex-start; }
+#screen-procurement .gbx-proc-pool h3 { grid-column:1; grid-row:2; margin:0; font-size:13px; }
+#screen-procurement .gbx-proc-product-meta { grid-column:1; grid-row:3; font-size:9px; }
+#screen-procurement .gbx-proc-pool-stats { grid-column:2; grid-row:1 / span 2; margin:0; padding:0; border:0; gap:8px; }
+#screen-procurement .gbx-proc-pool-stats small { font-size:7px; }
+#screen-procurement .gbx-proc-pool-stats b { font-size:12px; }
+#screen-procurement .gbx-proc-progress { grid-column:2; grid-row:3; margin:0; }
+#screen-procurement .gbx-proc-owner { grid-column:3; grid-row:1 / span 2; margin:0; }
+#screen-procurement .gbx-proc-designate,#screen-procurement .gbx-proc-note,#screen-procurement .gbx-proc-pool>.gbx-proc-action { grid-column:4; grid-row:1 / span 3; margin:0; padding:0; border:0; }
+#screen-procurement .gbx-proc-designate label { font-size:8px; }
+#screen-procurement .gbx-proc-inline select { border-radius:2px; min-height:37px; }
+#screen-procurement .gbx-proc-inline button,#screen-procurement .gbx-proc-action { border-radius:2px; }
+#screen-procurement .gbx-proc-pool .gbx-proc-action { width:100%; padding:11px; }
+/* Purchase orders and receipt records become ledger rows. */
+#screen-procurement .gbx-proc-order { padding:0; border:0; border-bottom:1px solid rgba(242,243,235,.12); border-radius:0; background:transparent; }
+#screen-procurement .gbx-proc-order-core { padding:14px 4px; }
+#screen-procurement .gbx-proc-order-main h3 { font-size:13px; }
+#screen-procurement .gbx-proc-order-side .gbx-proc-action { border-radius:2px; }
+#screen-procurement .gbx-proc-event-drawer { border-top:1px solid rgba(242,243,235,.07); background:transparent; }
+#screen-procurement .gbx-proc-event-drawer summary { padding:10px 4px; }
+#screen-procurement .gbx-proc-receipt-record { display:grid; grid-template-columns:minmax(180px,1.1fr) minmax(150px,.8fr) minmax(180px,1.3fr) auto; align-items:center; gap:12px; margin:0; padding:13px 4px; border:0; border-bottom:1px solid rgba(242,243,235,.11); border-radius:0; background:transparent; }
+#screen-procurement .gbx-proc-receipt-record-head { margin:0; }
+#screen-procurement .gbx-proc-receipt-record-head h3 { font-size:11px; }
+#screen-procurement .gbx-proc-receipt-totals { margin:0; padding:0; border:0; }
+#screen-procurement .gbx-proc-receipt-items>div { font-size:8px; }
+#screen-procurement .gbx-proc-receipt-record>.gbx-proc-action { width:auto; margin:0; white-space:nowrap; }
+#screen-procurement .gbx-proc-reversal-note { margin:0; }
+/* Receiving inspection is a workbench, with explicit column labels and controls. */
+#screen-procurement .gbx-proc-receiving { padding:18px 18px 20px; border:1px solid rgba(124,221,167,.22); border-left:3px solid #55d996; background:linear-gradient(100deg,rgba(27,48,35,.55),rgba(13,21,16,.35)); }
+#screen-procurement .gbx-proc-receiving .gbx-proc-section-head { margin-bottom:15px; }
+#screen-procurement .gbx-proc-receipt-line { grid-template-columns:minmax(180px,1fr) repeat(3,minmax(72px,100px)); gap:12px; }
+#screen-procurement .gbx-proc-line-head { grid-template-columns:minmax(180px,1fr) repeat(3,minmax(72px,100px)); gap:12px; }
+#screen-procurement .gbx-proc-receipt-line input[type=number] { border-radius:2px; min-height:38px; }
+#screen-procurement .gbx-proc-confirm { border-radius:2px; }
+#screen-procurement .gbx-proc-empty,#screen-procurement .gbx-proc-loading { border-radius:0; text-align:left; }
+#screen-procurement .gbx-proc-feedback { border-radius:2px; }
+#screen-procurement .gbx-proc-footer { margin-top:24px; }
+@media(max-width:760px) {
+ #screen-procurement .gbx-proc-shell { padding-left:14px; padding-right:14px; }
+ #screen-procurement .gbx-proc-hero { margin-left:-14px; margin-right:-14px; padding-left:16px; padding-right:16px; }
+ #screen-procurement .gbx-proc-command-nav { margin-left:-16px; margin-right:-16px; padding-left:16px; }
+ #screen-procurement .gbx-proc-pool { grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px 14px; }
+ #screen-procurement .gbx-proc-pool-top,#screen-procurement .gbx-proc-pool h3,#screen-procurement .gbx-proc-product-meta { grid-column:1; }
+ #screen-procurement .gbx-proc-pool-stats { grid-column:2; grid-row:1 / span 2; }
+ #screen-procurement .gbx-proc-progress { grid-column:2; grid-row:3; }
+ #screen-procurement .gbx-proc-owner { grid-column:1; grid-row:4; }
+ #screen-procurement .gbx-proc-designate,#screen-procurement .gbx-proc-note,#screen-procurement .gbx-proc-pool>.gbx-proc-action { grid-column:2; grid-row:4; }
+ #screen-procurement .gbx-proc-receipt-record { grid-template-columns:1fr 1fr; }
+ #screen-procurement .gbx-proc-receipt-record-head { grid-column:1; }
+ #screen-procurement .gbx-proc-receipt-totals { grid-column:2; }
+ #screen-procurement .gbx-proc-receipt-items { grid-column:1 / -1; }
+ #screen-procurement .gbx-proc-receipt-record>.gbx-proc-action { grid-column:1 / -1; width:100%; }
+}
+@media(max-width:480px) {
+ #screen-procurement .gbx-proc-hero-mark { display:none; }
+ #screen-procurement .gbx-proc-hero h1 { font-size:38px; }
+ #screen-procurement .gbx-proc-metric { padding-right:7px; }
+ #screen-procurement .gbx-proc-metric + .gbx-proc-metric { padding-left:9px; }
+ #screen-procurement .gbx-proc-metric>span { white-space:normal; font-size:7px; }
+ #screen-procurement .gbx-proc-pool { grid-template-columns:1fr; }
+ #screen-procurement .gbx-proc-pool-top,#screen-procurement .gbx-proc-pool h3,#screen-procurement .gbx-proc-product-meta,#screen-procurement .gbx-proc-pool-stats,#screen-procurement .gbx-proc-progress,#screen-procurement .gbx-proc-owner,#screen-procurement .gbx-proc-designate,#screen-procurement .gbx-proc-note,#screen-procurement .gbx-proc-pool>.gbx-proc-action { grid-column:1; grid-row:auto; }
+ #screen-procurement .gbx-proc-pool-stats { grid-template-columns:repeat(3,minmax(0,1fr)); }
+ #screen-procurement .gbx-proc-owner { margin-top:4px; }
+ #screen-procurement .gbx-proc-order-core { align-items:flex-start; padding-left:2px; padding-right:2px; }
+ #screen-procurement .gbx-proc-order-side { max-width:125px; }
+ #screen-procurement .gbx-proc-order-side .gbx-proc-action { white-space:normal; }
+ #screen-procurement .gbx-proc-line-head { display:none; }
+ #screen-procurement .gbx-proc-receipt-line { grid-template-columns:1fr 1fr 1fr; gap:7px; }
+ #screen-procurement .gbx-proc-line-product { grid-column:1 / -1; padding-bottom:4px; }
+ #screen-procurement .gbx-proc-receipt-line label span { font-size:7px; }
+ #screen-procurement .gbx-proc-receipt-line input[type=number] { padding:9px 5px; }
+ #screen-procurement .gbx-proc-receipt-record { grid-template-columns:1fr; }
+ #screen-procurement .gbx-proc-receipt-record-head,#screen-procurement .gbx-proc-receipt-totals,#screen-procurement .gbx-proc-receipt-items,#screen-procurement .gbx-proc-receipt-record>.gbx-proc-action { grid-column:1; }
+ #screen-procurement .gbx-proc-footer { flex-direction:column; }
+}
