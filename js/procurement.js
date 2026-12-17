@@ -16,6 +16,66 @@
   const uid = () => window.currentUser?.id || null;
   const db = () => window.sb || window.supabaseClient || null;
 
+  // A receipt request keeps the same UUID until the server result is independently
+  // verified. This prevents a timeout/reload from creating a second receipt.
+  const RECEIPT_PENDING_PREFIX = "gbx.procurement.receipt.pending.v1";
+
+  function receiptPayload(items) {
+    return JSON.stringify([...items].map(item => ({
+      po_item_id: String(item.po_item_id).toLowerCase(),
+      cartons_received: Number(item.cartons_received),
+      units_received: Number(item.units_received),
+      units_rejected: Number(item.units_rejected)
+    })).sort((a,b) => a.po_item_id.localeCompare(b.po_item_id)));
+  }
+
+  function receiptStorageKey(poId) {
+    if (!uid()) throw new Error("Receiving account identity is unavailable.");
+    return [RECEIPT_PENDING_PREFIX, uid(), poId].join(":");
+  }
+
+  function readPendingReceiptRequest(poId) {
+    const raw = localStorage.getItem(receiptStorageKey(poId));
+    if (!raw) return null;
+    let row;
+    try { row = JSON.parse(raw); }
+    catch (_) { throw new Error("Pending receipt identity is unreadable. Do not submit another receipt until this is reconciled."); }
+    if (!row || typeof row.payload !== "string" || typeof row.requestKey !== "string") {
+      throw new Error("Pending receipt identity is invalid. Do not submit another receipt until this is reconciled.");
+    }
+    return row;
+  }
+
+  function getOrCreateReceiptRequestKey(poId, items) {
+    const payload = receiptPayload(items);
+    const existing = readPendingReceiptRequest(poId);
+    if (existing) {
+      if (existing.payload !== payload) {
+        throw new Error("A different receipt request is still pending for this purchase order. Refresh and reconcile that request before changing quantities or submitting another receipt.");
+      }
+      return existing.requestKey;
+    }
+    if (!window.crypto?.randomUUID) throw new Error("Secure UUID generation is unavailable. Receipt submission is blocked.");
+    const row = {payload, requestKey:window.crypto.randomUUID(), createdAt:new Date().toISOString()};
+    const key = receiptStorageKey(poId);
+    localStorage.setItem(key, JSON.stringify(row));
+    const persisted = readPendingReceiptRequest(poId);
+    if (!persisted || persisted.payload !== payload || persisted.requestKey !== row.requestKey) {
+      throw new Error("Receipt request identity could not be persisted. No submission was made.");
+    }
+    return row.requestKey;
+  }
+
+  function clearVerifiedReceiptRequest(poId, items, requestKey) {
+    const key = receiptStorageKey(poId);
+    const row = readPendingReceiptRequest(poId);
+    if (!row) return;
+    if (row.payload !== receiptPayload(items) || row.requestKey !== requestKey) {
+      throw new Error("The stored receipt request identity changed during verification. Manual reconciliation is required.");
+    }
+    localStorage.removeItem(key);
+  }
+
   let pools = [];
   let orders = [];
   let receipts = [];
@@ -491,25 +551,15 @@
       </form>`;
   }
 
-  async function readInventory(client, retailerId, productIds) {
-    const {data,error} = await client.from("retailer_inventory")
-      .select("retailer_id,product_id,units_available")
-      .eq("retailer_id",retailerId).in("product_id",productIds);
-    if (error) throw new Error("Cannot read the receiving retailer's inventory baseline: " + error.message);
-    const map = Object.fromEntries((data || []).map(row=>[row.product_id,Number(row.units_available)]));
-    const missing = productIds.filter(id=>!Number.isFinite(map[id]));
-    if (missing.length) throw new Error("An existing retailer inventory offer could not be verified for product(s): " + missing.map(shortId).join(", ") + ". Receipt posting is blocked rather than risking an unverifiable stock credit.");
-    return map;
-  }
-
   async function postReceipt(event) {
     event.preventDefault();
     if (!activeOrder || activeOrder.receiving_owner_id !== uid()) return notify("Receiving authority could not be verified.", "error");
     if (!receiptLedgerReady) return notify("Receipt ledger verification is unavailable. No receipt was submitted.", "error");
+
     const form = event.currentTarget;
     const lines = [...form.querySelectorAll("[data-po-item]")];
     const items = [];
-    const acceptedByProduct = {};
+
     for (const [i,row] of lines.entries()) {
       const accepted = Number(form.elements["accepted-"+i].value);
       const rejected = Number(form.elements["rejected-"+i].value);
@@ -523,41 +573,71 @@
       }
       if (accepted + rejected > 0) {
         const original = activeOrderLines.find(x=>x.id===row.dataset.poItem);
-        if (!original) return notify("A receipt line no longer matches the loaded purchase order. Reload the order before posting.","error");
+        if (!original) return notify("A receipt line no longer matches the loaded purchase order. Reload the order before posting.", "error");
         items.push({po_item_id:row.dataset.poItem,cartons_received:cartons,units_received:accepted,units_rejected:rejected});
-        acceptedByProduct[original.product_id] = (acceptedByProduct[original.product_id] || 0) + accepted;
       }
     }
     if (!items.length) return notify("Enter at least one accepted or rejected quantity.", "error");
-    const client = db();
-    const productIds = Object.keys(acceptedByProduct);
-    if (!items.length) return notify("No product lines were selected for receipt.","error");
-    let before = {};
-    if (productIds.length) {
-      try { before = await readInventory(client,uid(),productIds); }
-      catch (error) { return notify(error.message,"error"); }
-    }
 
     const submittedOrderId = activeOrder.id;
-    const result = await rpc("record_procurement_receipt",{p_po_id:submittedOrderId,p_items:items},"Receipt posted and verified against the purchase order and retailer inventory.",async()=>{
-      const refreshedOrder = orders.find(o=>o.id===submittedOrderId);
-      if (!refreshedOrder || !["PARTIALLY_RECEIVED","RECEIVED"].includes(String(refreshedOrder.status||"").toUpperCase())) {
-        throw new Error("The refreshed purchase order does not show PARTIALLY_RECEIVED or RECEIVED.");
+    let requestKey;
+    try {
+      requestKey = getOrCreateReceiptRequestKey(submittedOrderId, items);
+    } catch (error) {
+      return notify(error.message || "Receipt request identity could not be established.", "error");
+    }
+
+    const result = await rpc("record_procurement_receipt",{
+      p_po_id:submittedOrderId,
+      p_items:items,
+      p_request_key:requestKey
+    },"Receipt posted and independently verified against the receipt ledger.",async(data)=>{
+      if (!data || !data.receipt_id || !data.request_key || String(data.request_key).toLowerCase() !== requestKey.toLowerCase()) {
+        throw new Error("The receipt RPC response does not identify the persisted request and receipt.");
       }
-      if (productIds.length) {
-        const after = await readInventory(client,uid(),productIds);
-        const mismatches = productIds.filter(id => after[id] - before[id] !== acceptedByProduct[id]);
-        if (mismatches.length) {
-          throw new Error("Accepted-unit inventory delta did not match the submitted receipt for product(s): " + mismatches.map(id=>shortId(id)+" expected +"+acceptedByProduct[id]+", observed +"+(after[id]-before[id])).join("; "));
+      if (data.po_id && data.po_id !== submittedOrderId) {
+        throw new Error("The receipt RPC response references a different purchase order.");
+      }
+      const persisted = receipts.find(r=>r.id===data.receipt_id);
+      if (!persisted || persisted.po_id !== submittedOrderId || String(persisted.status||"").toUpperCase() !== "POSTED") {
+        throw new Error("The refreshed receipt ledger does not contain this request as a POSTED receipt.");
+      }
+      const actual = Array.isArray(persisted.items) ? persisted.items : [];
+      const expected = [...items].sort((a,b)=>String(a.po_item_id).localeCompare(String(b.po_item_id)));
+      const observed = [...actual].sort((a,b)=>String(a.po_item_id).localeCompare(String(b.po_item_id)));
+      if (observed.length !== expected.length) throw new Error("Persisted receipt line count does not match the submitted request.");
+      for (let i=0;i<expected.length;i++) {
+        const a=expected[i], b=observed[i];
+        if (String(a.po_item_id).toLowerCase() !== String(b.po_item_id).toLowerCase() ||
+            Number(a.cartons_received) !== Number(b.cartons_received) ||
+            Number(a.units_received) !== Number(b.units_received) ||
+            Number(a.units_rejected) !== Number(b.units_rejected)) {
+          throw new Error("Persisted receipt line quantities do not match the submitted request.");
         }
       }
+      if (data.total_accepted != null && Number(data.total_accepted) !== items.reduce((n,x)=>n+Number(x.units_received),0)) {
+        throw new Error("RPC accepted-unit total does not match the submitted receipt.");
+      }
+      if (data.total_rejected != null && Number(data.total_rejected) !== items.reduce((n,x)=>n+Number(x.units_rejected),0)) {
+        throw new Error("RPC rejected-unit total does not match the submitted receipt.");
+      }
+      if (data.inventory_credited != null && Number(data.inventory_credited) !== items.reduce((n,x)=>n+Number(x.units_received),0)) {
+        throw new Error("RPC inventory-credit total does not match accepted receipt units.");
+      }
+      const visibleOrder = orders.find(o=>o.id===submittedOrderId);
+      if (visibleOrder && !["PARTIALLY_RECEIVED","RECEIVED"].includes(String(visibleOrder.status||"").toUpperCase())) {
+        throw new Error("The refreshed purchase order does not show PARTIALLY_RECEIVED or RECEIVED.");
+      }
+      // Clear only after the exact receipt and line-level quantities are verified.
+      clearVerifiedReceiptRequest(submittedOrderId, items, requestKey);
     });
+
     if (result?.mutationAccepted) {
       activeOrder = null;
       activeOrderLines = [];
       $("proc-receiving").innerHTML = result.verified
-        ? `<div class="gbx-proc-confirm"><span>✓</span><div><b>Receipt independently verified</b><p>The refreshed PO status and exact accepted-unit increase in retailer inventory match this submission. Rejected units were not credited.</p></div></div>`
-        : `<div class="gbx-proc-confirm is-warning"><span>!</span><div><b>Receipt accepted · verification incomplete</b><p>The server returned without an RPC error, but the resulting PO/inventory could not be independently verified. Do not submit this receipt again. Reconcile the PO and inventory before proceeding.</p></div></div>`;
+        ? `<div class="gbx-proc-confirm"><span>✓</span><div><b>Receipt independently verified</b><p>The server receipt identity, POSTED receipt record and every submitted line quantity match. Accepted units were credited by the server; rejected units were not credited.</p></div></div>`
+        : `<div class="gbx-proc-confirm is-warning"><span>!</span><div><b>Receipt accepted · verification incomplete</b><p>The server returned without an RPC error, but the resulting receipt could not be independently verified. The original request identity remains stored. Do not change quantities or create a new request until reconciliation is complete.</p></div></div>`;
     }
   }
 
