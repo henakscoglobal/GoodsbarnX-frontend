@@ -132,34 +132,37 @@
     screen.innerHTML = `
       <div class="gbx-proc-shell">
         <header class="gbx-proc-hero">
-          <div class="gbx-proc-overline"><span class="gbx-proc-pulse"></span> GOODS BARNX / OPERATIONS</div>
+          <div class="gbx-proc-overline"><span class="gbx-proc-pulse"></span> GOODS BARNX / OPERATIONS <span class="gbx-proc-version">PROCUREMENT SYSTEM / LIVE</span></div>
           <div class="gbx-proc-hero-row">
             <div><h1>Procurement<br><em>Control Room.</em></h1>
               <p>From collective demand to accountable receipt. Every movement is tied to a purchasing principal and a receiving owner.</p></div>
             <div class="gbx-proc-hero-mark" aria-hidden="true">P<span>↗</span></div>
           </div>
-          <div class="gbx-proc-hero-foot"><span>LIVE OPERATIONAL RECORDS</span><span id="proc-last-refresh">Awaiting first read</span></div>
+          <nav class="gbx-proc-command-nav" aria-label="Procurement workspaces">
+            <a href="#proc-pools">DEMAND REGISTER</a><a href="#proc-orders">PURCHASE ORDERS</a><a href="#proc-receipts">RECEIPT LEDGER</a><a href="#proc-receiving">RECEIVING DESK</a>
+          </nav>
+          <div class="gbx-proc-hero-foot"><span>SERVER-AUTHORISED OPERATIONAL RECORDS</span><span id="proc-last-refresh">Awaiting first read</span></div>
         </header>
         <div id="proc-feedback" class="gbx-proc-feedback" hidden></div>
-        <div class="gbx-proc-metrics" id="proc-metrics">
+        <div class="gbx-proc-metrics" id="proc-metrics" aria-label="Live procurement counts">
           <div class="gbx-proc-metric"><span>DEMAND POOLS</span><strong>—</strong><small>Visible to this account</small></div>
           <div class="gbx-proc-metric"><span>PURCHASE ORDERS</span><strong>—</strong><small>Participant records</small></div>
           <div class="gbx-proc-metric"><span>RECEIVING QUEUE</span><strong>—</strong><small>Assigned to this retailer</small></div>
         </div>
         <section class="gbx-proc-section">
-          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">01 / DEMAND → PROCUREMENT</span><h2>Demand pools</h2><p>Designate the stock destination before execution.</p></div><button class="gbx-proc-refresh" data-proc-action onclick="window.gbxProcurementRefresh()">↻ Refresh</button></div>
+          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">01 / DEMAND → PROCUREMENT</span><h2>Demand register</h2><p>Principal authority · destination assignment · procurement readiness.</p></div><button class="gbx-proc-refresh" data-proc-action onclick="window.gbxProcurementRefresh()">↻ Refresh</button></div>
           <div id="proc-pools" class="gbx-proc-pool-list"><div class="gbx-proc-loading">Reading eligible demand pools…</div></div>
         </section>
         <section class="gbx-proc-section">
-          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">02 / PURCHASE ORDER LEDGER</span><h2>Orders in motion</h2><p>Issued orders, receiving responsibility and operational status.</p></div></div>
+          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">02 / PURCHASE ORDER LEDGER</span><h2>Orders in motion</h2><p>Issued obligations, designated receiver and accountable status.</p></div></div>
           <div id="proc-orders" class="gbx-proc-order-list"><div class="gbx-proc-loading">Reading purchase orders…</div></div>
         </section>
         <section class="gbx-proc-section">
-          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">03 / RECEIPT ACCOUNTABILITY</span><h2>Receipt ledger</h2><p>Posted and reversed receipts, accepted stock, rejected quantities and reversal evidence.</p></div></div>
+          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">03 / RECEIPT ACCOUNTABILITY</span><h2>Receipt evidence</h2><p>Posted and reversed quantities · inventory-credit evidence · reversal controls.</p></div></div>
           <div id="proc-receipts"><div class="gbx-proc-loading">Reading receipt ledger…</div></div>
         </section>
         <section class="gbx-proc-section gbx-proc-receiving">
-          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">04 / INVENTORY INTAKE</span><h2>Receiving desk</h2><p>Record accepted and rejected quantities against the original PO.</p></div></div>
+          <div class="gbx-proc-section-head"><div><span class="gbx-proc-index">04 / INVENTORY INTAKE</span><h2>Receiving station</h2><p>Inspect against the original order; only accepted units enter retailer inventory.</p></div></div>
           <div id="proc-receiving"><div class="gbx-proc-empty">Select an assigned purchase order to open its receiving record.</div></div>
         </section>
         <footer class="gbx-proc-footer"><span>CONTROLLED BY SERVER-SIDE PROCUREMENT RPCs</span><span>NO DIRECT STOCK OVERRIDES</span></footer>
