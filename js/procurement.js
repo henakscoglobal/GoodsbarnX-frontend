@@ -204,7 +204,26 @@
       .select("id,po_reference,pool_id,principal_id,distributor_id,receiving_owner_id,receiving_owner_accepted_at,status,total_amount,expected_delivery_at,received_at,cancelled_at,created_at")
       .order("created_at", {ascending:false}).limit(100);
     if (error) throw new Error("Purchase orders: " + error.message);
-    return data || [];
+
+    // Receiving owners are intentionally excluded from direct PO/item RLS reads.
+    // Fetch their accepted assignments through the narrowly scoped server RPC.
+    let receivingOrders = [];
+    if (role() === "retailer") {
+      const result = await client.rpc("list_receiving_owner_purchase_orders", {p_po_id:null});
+      if (result.error) {
+        throw new Error("Receiving-owner purchase orders: " + result.error.message);
+      }
+      const rows = Array.isArray(result.data) ? result.data : result.data?.orders;
+      if (!Array.isArray(rows)) {
+        throw new Error("Receiving-owner RPC returned an unexpected response shape. Receiving is unavailable.");
+      }
+      receivingOrders = rows.map(row => ({...row, _receiving_owner_rpc:true}));
+    }
+
+    const merged = new Map();
+    (data || []).forEach(row => merged.set(row.id, row));
+    receivingOrders.forEach(row => merged.set(row.id, {...merged.get(row.id), ...row}));
+    return [...merged.values()].sort((a,b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
   }
 
   async function fetchOrderEvents(client, rows) {
@@ -336,7 +355,9 @@
         <div class="gbx-proc-order-main"><span class="gbx-proc-index">${esc(order.po_reference || "PURCHASE ORDER")} / ${shortId(order.id)}</span><h3>${esc(order.po_reference || "Purchase order")}</h3><small>Created ${date(order.created_at)} · Destination ${shortId(order.receiving_owner_id)}</small></div>
         <div class="gbx-proc-order-side">${badge(order.status)}<strong>${money(order.total_amount)}</strong>${canReceive ? `<button class="gbx-proc-action" data-proc-action onclick="window.gbxProcurementOpenReceipt('${esc(order.id)}')">Open receiving desk ↗</button>` : ""}</div>
       </div>
-      <details class="gbx-proc-event-drawer"><summary><span>PROCUREMENT EVENT TRACE</span><b>${eventCount === null ? "READ PENDING" : `${eventCount} RECORDED`}</b><i>＋</i></summary>${eventTrace(order)}</details>
+      ${mineAsReceiver && order._receiving_owner_rpc && order.principal_id !== uid() && order.distributor_id !== uid()
+        ? `<div class="gbx-proc-event-unavailable">EVENT TRACE · Not exposed to receiving-owner accounts. PO and line-item visibility is verified through the receiving-owner RPC.</div>`
+        : `<details class="gbx-proc-event-drawer"><summary><span>PROCUREMENT EVENT TRACE</span><b>${eventCount === null ? "READ PENDING" : `${eventCount} RECORDED`}</b><i>＋</i></summary>${eventTrace(order)}</details>`}
     </article>`;
   }
 
@@ -508,14 +529,25 @@
     activeOrder = order;
     const host = $("proc-receiving");
     host.innerHTML = `<div class="gbx-proc-loading">Loading original purchase-order lines and posted receipt history…</div>`;
-    const {data,error} = await client.from("purchase_order_items")
-      .select("id,po_id,product_id,product_name,packaging_label,cartons_ordered,units_per_carton,total_units,price_per_carton,line_total")
-      .eq("po_id",orderId).order("product_name",{ascending:true});
-    if (error) {
-      host.innerHTML = `<div class="gbx-proc-empty error">${esc(error.message)}</div>`;
-      return;
+    let data;
+    if (order._receiving_owner_rpc) {
+      // The RPC returns the assigned PO and its lines in one authorized read.
+      data = Array.isArray(order.items) ? order.items : null;
+      if (!data) {
+        host.innerHTML = `<div class="gbx-proc-empty error">The receiving-owner RPC did not return line items. Receipt posting is unavailable.</div>`;
+        return;
+      }
+    } else {
+      const result = await client.from("purchase_order_items")
+        .select("id,po_id,product_id,product_name,packaging_label,cartons_ordered,units_per_carton,total_units,price_per_carton,line_total")
+        .eq("po_id",orderId).order("product_name",{ascending:true});
+      if (result.error) {
+        host.innerHTML = `<div class="gbx-proc-empty error">${esc(result.error.message)}</div>`;
+        return;
+      }
+      data = result.data || [];
     }
-    if (!data?.length) {
+    if (!data.length) {
       host.innerHTML = `<div class="gbx-proc-empty error">This purchase order has no readable line items. Receipt posting is unavailable.</div>`;
       return;
     }
