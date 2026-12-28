@@ -1,38 +1,54 @@
 // ==========================================================================
-// GoodsbarnX — cart.js
-// Procurement Basket & Consolidated RFQ Console
+// GOODSBARNX — cart.js
+// PROCUREMENT BASKET & CONSOLIDATED RFQ CONSOLE
 //
-// V1.8.2.8 — PROCUREMENT INTENT ENGINE
+// V1.8.2.9 — PROCUREMENT INTENT ENGINE
 //
 // ARCHITECTURE:
-//   - app.js owns the global cart array.
-//   - cart.js owns basket logic, scoped persistence and rendering.
-//   - storefront.js continues calling addToCart(...) using its existing API.
+//   app.js owns the global cart array.
+//   cart.js owns basket logic, persistence and rendering.
+//   storefront.js retains its existing addToCart() signature.
+//
+// PHASE 1 BOUNDARY:
 //   - No database mutations.
 //   - No order creation.
 //   - No RFQ submission.
-//   - No WhatsApp/contact actions that destroy basket contents.
+//   - No stock reservation.
+//   - No WhatsApp/contact basket destruction.
 //
 // STORAGE:
 //   goodsbarnx_procurement_basket:v1:guest
 //   goodsbarnx_procurement_basket:v1:account:<auth_uid>
 //
 // LEGACY:
-//   goodsbarnx_cart is archived as unassigned.
+//   Unscoped goodsbarnx_cart is archived as unassigned.
 //   It is never automatically attributed to an account.
 //
-// LINE IDENTITY:
-//   product_id + distributor_id + principal context +
-//   commercial basis + terms reference + currency.
+// COMMERCIAL IDENTITY:
+//   product_id
+//   distributor_id
+//   principal_id
+//   principal_type
+//   unit
+//   currency
+//   price_basis
+//   terms_reference
+//
+// SECURITY AND EVIDENCE:
+//   - Account and guest scopes are isolated.
+//   - Unknown price evidence stays unverified.
+//   - Stock intelligence is not inventory confirmation.
+//   - Historical relationship status is not current proof.
+//   - Local hashes are integrity checks, not security controls.
 //
 // IMPORTANT:
-//   Do not redeclare `cart`.
-//   app.js is the sole owner of that variable.
+//   app.js is the sole owner of `cart`.
+//   This file must not declare another `cart` variable.
 // ==========================================================================
 
 
 // ==========================================================================
-// CONSTANTS
+// 1. CONSTANTS
 // ==========================================================================
 
 const CART_SCHEMA_VERSION = 1;
@@ -52,9 +68,15 @@ const CART_STALE_AFTER_MS =
 const CART_UNAVAILABLE_AFTER_MS =
   30 * 60 * 1000;
 
+const CART_QUARANTINE_PREFIX =
+  "goodsbarnx_basket_quarantine:";
+
+const CART_LEGACY_ARCHIVE_PREFIX =
+  "goodsbarnx_legacy_cart_unassigned:";
+
 
 // ==========================================================================
-// ACTIVE STATE
+// 2. ACTIVE STATE
 // ==========================================================================
 
 let cartActiveScope = null;
@@ -65,96 +87,181 @@ let cartIsRestoring = false;
 
 let cartMutationVersion = 0;
 
-let cartRenderBound = false;
-
 
 // ==========================================================================
-// GLOBAL CART BRIDGE
+// 3. APP.JS CART BRIDGE
 // ==========================================================================
 
 function cartGet() {
-  if (typeof window.goodsbarnxGetCart === "function") {
-    const value = window.goodsbarnxGetCart();
+
+  if (
+    typeof window.goodsbarnxGetCart === "function"
+  ) {
+
+    const value =
+      window.goodsbarnxGetCart();
 
     return Array.isArray(value) ? value : [];
+
   }
 
   return [];
+
 }
 
 
 function cartSet(nextCart) {
+
   if (!Array.isArray(nextCart)) {
+
     console.error(
       "[GoodsbarnX/cart] Invalid basket state rejected."
     );
 
     return false;
+
   }
 
-  if (typeof window.goodsbarnxSetCart !== "function") {
+  if (
+    typeof window.goodsbarnxSetCart !== "function"
+  ) {
+
     console.error(
       "[GoodsbarnX/cart] app.js cart setter unavailable."
     );
 
     return false;
+
   }
 
   return window.goodsbarnxSetCart(nextCart);
+
 }
 
 
 // ==========================================================================
-// IDENTITY AND SCOPE
+// 4. IDENTITY AND STORAGE SCOPE
 // ==========================================================================
 
 function cartGetScope(user) {
+
   if (
     user &&
     typeof user.id === "string" &&
     user.id.trim()
   ) {
+
     return "account:" + user.id.trim();
+
   }
 
   return "guest";
+
 }
 
 
 function cartGetStorageKey(scope) {
+
   return CART_STORAGE_PREFIX + scope;
+
 }
 
 
 function cartGetHashKey(scope) {
+
   return cartGetStorageKey(scope) + ":hash";
+
 }
 
 
 // ==========================================================================
-// HASHING
+// 5. HASHING
+//
+// FNV-1a style non-cryptographic integrity fingerprint.
+//
+// This detects accidental corruption.
+// It is NOT an authentication or security mechanism.
 // ==========================================================================
 
 function cartHash(value) {
+
+  const input = String(value || "");
+
   let hash = 0x811c9dc5;
 
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
+  for (let i = 0; i < input.length; i++) {
+
+    hash ^= input.charCodeAt(i);
+
     hash = Math.imul(hash, 0x01000193);
+
   }
 
   return (hash >>> 0).toString(16);
+
 }
 
 
 // ==========================================================================
-// PRICE BASIS
-//
-// Unknown values remain unknown.
-// They are never silently promoted to public pricing.
+// 6. SAFE HELPERS
+// ==========================================================================
+
+function cartNow() {
+
+  return new Date().toISOString();
+
+}
+
+
+function cartNumber(value, fallback) {
+
+  const number = Number(value);
+
+  return isFinite(number)
+    ? number
+    : fallback;
+
+}
+
+
+function cartString(value, fallback) {
+
+  if (value === null || value === undefined) {
+    return fallback || "";
+  }
+
+  return String(value);
+
+}
+
+
+function cartCreateId() {
+
+  if (
+    window.crypto &&
+    typeof window.crypto.randomUUID === "function"
+  ) {
+
+    return window.crypto.randomUUID();
+
+  }
+
+  return (
+    "gbx-" +
+    Date.now().toString(36) +
+    "-" +
+    Math.random().toString(36).slice(2, 12)
+  );
+
+}
+
+
+// ==========================================================================
+// 7. PRICE BASIS NORMALISATION
 // ==========================================================================
 
 function normalizeCartBasis(value) {
+
   const basis = String(value || "")
     .trim()
     .toLowerCase();
@@ -165,27 +272,35 @@ function normalizeCartBasis(value) {
     basis === "negotiated" ||
     basis === "negotiable"
   ) {
+
     return basis;
+
   }
 
   if (
     basis === "your_negotiated_price" ||
     basis.indexOf("negotiated") === 0
   ) {
+
     return "negotiated";
+
   }
 
   if (
     basis.indexOf("relationship_discount") === 0
   ) {
+
     return "relationship_discount";
+
   }
 
   return null;
+
 }
 
 
 function cartBasisLabel(basis) {
+
   switch (normalizeCartBasis(basis)) {
 
     case "public":
@@ -202,16 +317,28 @@ function cartBasisLabel(basis) {
 
     default:
       return "Pricing unverified";
+
   }
+
 }
 
 
 // ==========================================================================
-// PRICE VERIFICATION
+// 8. PRICE VERIFICATION
+//
+// A locally stored status or timestamp is not proof of verification.
+//
+// Phase 1 has no trusted server verification pathway.
+// Therefore ordinary catalogue prices remain unverified.
+//
+// Future verification must be established by an authorised
+// server-side commercial verification pathway.
 // ==========================================================================
 
 function cartGetPriceVerification(item) {
-  const snap = item && item.price_snapshot;
+
+  const snap =
+    item && item.price_snapshot;
 
   if (!snap) {
     return "unverified";
@@ -219,27 +346,36 @@ function cartGetPriceVerification(item) {
 
   const value = Number(snap.value);
 
-  if (!isFinite(value) || value < 0) {
+  if (
+    !isFinite(value) ||
+    value < 0
+  ) {
+
     return "unverified";
+
   }
 
-  if (snap.basis === "negotiable" && value === 0) {
+  const basis =
+    normalizeCartBasis(snap.basis);
+
+  if (
+    basis === "negotiable" &&
+    value === 0
+  ) {
+
     return "negotiable";
+
   }
 
-  const timestamp = snap.capturedAt;
-
-  if (!timestamp) {
-    return "unverified";
-  }
-
-  const captured = new Date(timestamp).getTime();
+  const captured =
+    new Date(snap.capturedAt || "").getTime();
 
   if (!isFinite(captured)) {
     return "unverified";
   }
 
-  const age = Date.now() - captured;
+  const age =
+    Date.now() - captured;
 
   if (age < 0) {
     return "unverified";
@@ -253,91 +389,126 @@ function cartGetPriceVerification(item) {
     return "unverified";
   }
 
-  if (!normalizeCartBasis(snap.basis)) {
-    return "unverified";
-  }
-
-  if (snap.verificationStatus) {
-    return snap.verificationStatus;
-  }
-
-  // A timestamp alone is not proof of server verification.
+  // No trusted server verification exists in Phase 1.
   return "unverified";
+
 }
 
 
 // ==========================================================================
-// STOCK EVIDENCE
+// 9. STOCK EVIDENCE
 //
-// Stock intelligence is contextual evidence.
-// It is not proof of sellable inventory.
+// These categories describe evidence type.
+// They do not automatically establish sellable stock.
 // ==========================================================================
 
 function cartNormalizeStockEvidence(value) {
+
   const evidence = String(value || "")
     .trim()
     .toLowerCase();
 
   const allowed = [
+
     "catalogue_declaration",
+
     "stock_intelligence_signal",
+
     "distributor_confirmed",
+
     "verified_available_quantity",
+
     "unknown"
+
   ];
 
   return allowed.indexOf(evidence) !== -1
     ? evidence
     : "unknown";
+
 }
 
 
-// ==========================================================================
-// LINE IDENTITY
-// ==========================================================================
+function cartStockEvidenceLabel(value) {
 
-function cartCreateId() {
-  if (
-    window.crypto &&
-    typeof window.crypto.randomUUID === "function"
-  ) {
-    return window.crypto.randomUUID();
+  switch (cartNormalizeStockEvidence(value)) {
+
+    case "catalogue_declaration":
+      return "Catalogue declaration";
+
+    case "stock_intelligence_signal":
+      return "Stock intelligence signal";
+
+    case "distributor_confirmed":
+      return "Distributor confirmation recorded";
+
+    case "verified_available_quantity":
+      return "Verified quantity evidence recorded";
+
+    default:
+      return "Stock evidence unknown";
+
   }
 
-  return (
-    "gbx-" +
-    Date.now().toString(36) +
-    "-" +
-    Math.random().toString(36).slice(2, 12)
-  );
 }
 
 
+function cartHasTrustedStockEvidence(item) {
+
+  // Phase 1 has no trusted server-side stock confirmation.
+  // Client-provided labels cannot establish confirmed availability.
+
+  return false;
+
+}
+
+
+// ==========================================================================
+// 10. LINE COMMERCIAL IDENTITY
+//
+// Two lines merge only when their complete commercial identity matches.
+// ==========================================================================
+
 function cartCommercialIdentity(item) {
-  const snap = item.price_snapshot || {};
+
+  const snap =
+    item.price_snapshot || {};
 
   return JSON.stringify({
 
-    product_id: String(item.productId || ""),
+    product_id:
+      String(item.productId || ""),
 
-    distributor_id: String(item.distributorId || ""),
+    distributor_id:
+      String(item.distributorId || ""),
 
-    principal_id: String(item.principal_id || ""),
+    principal_id:
+      String(item.principal_id || ""),
 
-    principal_type: String(item.principal_type || ""),
+    principal_type:
+      String(item.principal_type || ""),
 
-    currency: String(item.currency || "NGN"),
+    unit:
+      String(item.unit || ""),
 
-    price_basis: normalizeCartBasis(snap.basis),
+    currency:
+      String(item.currency || ""),
 
-    terms_reference: String(snap.termsRef || "")
+    price_basis:
+      normalizeCartBasis(snap.basis),
+
+    terms_reference:
+      String(snap.termsRef || "")
 
   });
+
 }
 
 
 function cartFindMatchingLine(item) {
-  const identity = cartCommercialIdentity(item);
+
+  const identity =
+    cartCommercialIdentity(item);
 
   return cartGet().find(function (existing) {
 
@@ -346,108 +517,146 @@ function cartFindMatchingLine(item) {
     );
 
   });
+
 }
 
 
 // ==========================================================================
-// LINE NORMALISATION
+// 11. LINE NORMALISATION
 // ==========================================================================
 
 function cartNormalizeLine(item) {
-  if (!item || typeof item !== "object") {
+
+  if (
+    !item ||
+    typeof item !== "object"
+  ) {
+
     return null;
+
   }
 
   const productId = String(
+
     item.productId ||
     item.product_id ||
     ""
+
   ).trim();
 
   if (!productId) {
     return null;
   }
 
+
   const distributorId = String(
+
     item.distributorId ||
     item.distributor_id ||
     ""
+
   ).trim();
 
+
   const quantity = Number(
+
     item.qty != null
       ? item.qty
       : item.quantity
+
   );
+
 
   const moq = Number(item.moq);
 
-  const snap = item.price_snapshot || {};
 
-  const rawBasis = snap.basis;
+  const rawSnapshot =
+    item.price_snapshot || {};
 
-  const basis = normalizeCartBasis(rawBasis);
 
-  const price = Number(snap.value);
+  const basis =
+    normalizeCartBasis(rawSnapshot.basis);
+
+
+  const price =
+    Number(rawSnapshot.value);
+
 
   const validPrice =
     isFinite(price) && price >= 0;
 
-  const capturedAt =
-    snap.capturedAt || null;
 
-  const verification =
-    snap.verificationStatus ||
-    "unverified";
+  const capturedAt =
+    rawSnapshot.capturedAt || null;
+
 
   const normalized = {
 
     line_id:
+
       item.line_id ||
       item.lineId ||
       cartCreateId(),
 
-    productId: productId,
+
+    productId:
+      productId,
+
 
     distributorId:
       distributorId || null,
 
+
     name:
       String(item.name || "Product"),
+
 
     sku:
       item.sku || null,
 
+
     brand:
       item.brand || null,
+
 
     image_url:
       item.image_url || null,
 
+
     distributorName:
-      item.distributorName || "Distributor",
+      item.distributorName ||
+      "Distributor",
+
 
     principal_id:
       item.principal_id || null,
 
+
     principal_type:
       item.principal_type || null,
 
+
     qty:
+
       isFinite(quantity) && quantity > 0
         ? Math.floor(quantity)
         : 1,
 
+
     moq:
+
       isFinite(moq) && moq > 0
         ? Math.floor(moq)
         : 1,
 
+
     unit:
       item.unit || null,
 
+
     currency:
       item.currency || "NGN",
+
 
     price_snapshot: {
 
@@ -458,100 +667,140 @@ function cartNormalizeLine(item) {
         basis,
 
       termsRef:
-        snap.termsRef || null,
+        rawSnapshot.termsRef || null,
 
       capturedAt:
         capturedAt,
 
       verificationStatus:
-        verification
+        "unverified",
+
+      verificationSource:
+        null
 
     },
 
+
     price_verification_status:
-      verification,
+      "unverified",
+
 
     stock_evidence:
       cartNormalizeStockEvidence(
         item.stock_evidence
       ),
 
+
     stock_snapshot:
       item.stock_snapshot || null,
+
 
     relationship_status_at_add:
       item.relationship_status_at_add || "unknown",
 
+
     created_at:
-      item.created_at || new Date().toISOString(),
+      item.created_at || cartNow(),
+
 
     updated_at:
-      item.updated_at || new Date().toISOString()
+      item.updated_at || cartNow()
 
   };
 
+
   return normalized;
+
 }
 
 
 // ==========================================================================
-// LEGACY CART QUARANTINE
+// 12. LEGACY BASKET ARCHIVING
 //
-// An old unscoped basket cannot safely be attributed to a user.
+// Old unscoped basket data cannot safely be assigned to a user.
 //
-// Preserve it as unassigned evidence.
-// Do not merge it into guest or account scope.
+// Archive first.
+// Remove original keys only after archive succeeds.
 // ==========================================================================
 
 function cartArchiveLegacy() {
+
   try {
 
-    const raw = localStorage.getItem(
-      CART_LEGACY_KEY
-    );
+    const raw =
+      localStorage.getItem(CART_LEGACY_KEY);
 
-    if (!raw) return false;
+    const oldHash =
+      localStorage.getItem(CART_LEGACY_HASH_KEY);
+
+
+    if (!raw) {
+
+      if (oldHash) {
+        localStorage.removeItem(
+          CART_LEGACY_HASH_KEY
+        );
+      }
+
+      return true;
+
+    }
+
 
     const archiveKey =
-      "goodsbarnx_legacy_cart_unassigned:" +
+      CART_LEGACY_ARCHIVE_PREFIX +
       cartHash(raw);
+
 
     if (!localStorage.getItem(archiveKey)) {
 
+      const archive = {
+
+        status:
+          "unassigned_legacy",
+
+        reason:
+          "Legacy basket ownership cannot be established.",
+
+        archivedAt:
+          cartNow(),
+
+        payload:
+          raw,
+
+        legacyHash:
+          oldHash
+
+      };
+
+
       localStorage.setItem(
         archiveKey,
-        JSON.stringify({
-
-          status: "unassigned_legacy",
-
-          reason:
-            "Legacy basket has no verified account ownership.",
-
-          archivedAt:
-            new Date().toISOString(),
-
-          payload:
-            raw,
-
-          legacyHash:
-            localStorage.getItem(
-              CART_LEGACY_HASH_KEY
-            )
-
-        })
+        JSON.stringify(archive)
       );
 
     }
+
+
+    // Only remove source after archive is confirmed present.
+
+    if (!localStorage.getItem(archiveKey)) {
+      return false;
+    }
+
 
     localStorage.removeItem(CART_LEGACY_KEY);
 
     localStorage.removeItem(CART_LEGACY_HASH_KEY);
 
+
     console.warn(
       "[GoodsbarnX/cart] Legacy basket archived as unassigned."
     );
 
+
     return true;
+
 
   } catch (error) {
 
@@ -563,43 +812,61 @@ function cartArchiveLegacy() {
     return false;
 
   }
+
 }
 
 
 // ==========================================================================
-// QUARANTINE
+// 13. QUARANTINE
+//
+// Integrity failures are preserved.
+// They are never silently deleted.
 // ==========================================================================
 
 function cartQuarantine(scope, raw, reason) {
+
   try {
 
+    const payload =
+      String(raw || "");
+
     const key =
-      "goodsbarnx_basket_quarantine:" +
-      cartHash(String(raw || ""));
+      CART_QUARANTINE_PREFIX +
+      cartHash(scope + ":" + payload);
 
-    localStorage.setItem(
-      key,
-      JSON.stringify({
 
-        scope: scope,
+    if (!localStorage.getItem(key)) {
 
-        reason: reason,
+      localStorage.setItem(
+        key,
+        JSON.stringify({
 
-        quarantinedAt:
-          new Date().toISOString(),
+          scope:
+            scope,
 
-        payload:
-          raw
+          reason:
+            reason,
 
-      })
-    );
+          quarantinedAt:
+            cartNow(),
+
+          payload:
+            payload
+
+        })
+      );
+
+    }
+
 
     console.warn(
       "[GoodsbarnX/cart] Basket quarantined:",
       reason
     );
 
+
     return true;
+
 
   } catch (error) {
 
@@ -611,39 +878,54 @@ function cartQuarantine(scope, raw, reason) {
     return false;
 
   }
+
 }
 
 
 // ==========================================================================
-// PERSISTENCE
+// 14. PERSISTENCE
 // ==========================================================================
 
 function cartPersist() {
-  if (cartIsRestoring) return false;
+
+  if (cartIsRestoring) {
+    return false;
+  }
+
 
   if (!cartActiveScope) {
+
     console.warn(
       "[GoodsbarnX/cart] Persistence refused: no active scope."
     );
 
     return false;
+
   }
+
 
   try {
 
-    const lines = cartGet();
+    const lines =
+      cartGet();
+
 
     const payload = JSON.stringify({
 
-      schema_version: CART_SCHEMA_VERSION,
+      schema_version:
+        CART_SCHEMA_VERSION,
 
-      scope: cartActiveScope,
+      scope:
+        cartActiveScope,
 
-      updated_at: new Date().toISOString(),
+      updated_at:
+        cartNow(),
 
-      items: lines
+      items:
+        lines
 
     });
+
 
     const storageKey =
       cartGetStorageKey(cartActiveScope);
@@ -651,16 +933,24 @@ function cartPersist() {
     const hashKey =
       cartGetHashKey(cartActiveScope);
 
-    localStorage.setItem(storageKey, payload);
+
+    localStorage.setItem(
+      storageKey,
+      payload
+    );
+
 
     localStorage.setItem(
       hashKey,
       cartHash(payload)
     );
 
+
     cartMutationVersion++;
 
+
     return true;
+
 
   } catch (error) {
 
@@ -672,25 +962,50 @@ function cartPersist() {
     return false;
 
   }
+
 }
 
 
 // ==========================================================================
-// STORAGE RESTORATION
+// 15. RESTORATION
+//
+// app.js calls this after authentication resolution.
+//
+// Restoration sequence:
+//   1. Invalidate previous restoration.
+//   2. Clear previous in-memory basket.
+//   3. Archive unscoped legacy basket.
+//   4. Read requested scope.
+//   5. Validate integrity and schema.
+//   6. Restore only the latest requested scope.
+//   7. Persist normalized state after restoration.
+//
+// Account identity is auth UID only.
+// Principal identity is not inferred.
 // ==========================================================================
 
 async function cartRestore(user) {
 
-  const generation = ++cartRestoreGeneration;
+  const generation =
+    ++cartRestoreGeneration;
 
-  const requestedScope = cartGetScope(user);
+  const requestedScope =
+    cartGetScope(user);
+
+
+  // Prevent previous account data from remaining active.
+
+  cartActiveScope = null;
+
+  cartSet([]);
 
   cartIsRestoring = true;
 
+
   try {
 
-    // Legacy storage is never automatically imported.
     cartArchiveLegacy();
+
 
     const storageKey =
       cartGetStorageKey(requestedScope);
@@ -698,103 +1013,161 @@ async function cartRestore(user) {
     const hashKey =
       cartGetHashKey(requestedScope);
 
+
     const raw =
       localStorage.getItem(storageKey);
 
     const storedHash =
       localStorage.getItem(hashKey);
 
+
     let restored = [];
+
 
     if (raw) {
 
+      let valid = true;
+
+      let reason = "";
+
+
       if (!storedHash) {
 
-        cartQuarantine(
-          requestedScope,
-          raw,
-          "missing_integrity_hash"
-        );
+        valid = false;
 
-      } else if (cartHash(raw) !== storedHash) {
+        reason = "missing_integrity_hash";
 
-        cartQuarantine(
-          requestedScope,
-          raw,
-          "integrity_hash_mismatch"
-        );
 
-      } else {
+      } else if (
+        cartHash(raw) !== storedHash
+      ) {
+
+        valid = false;
+
+        reason = "integrity_hash_mismatch";
+
+      }
+
+
+      if (valid) {
 
         try {
 
-          const parsed = JSON.parse(raw);
+          const parsed =
+            JSON.parse(raw);
+
 
           if (
             !parsed ||
+            parsed.schema_version !== CART_SCHEMA_VERSION ||
             parsed.scope !== requestedScope ||
             !Array.isArray(parsed.items)
           ) {
 
-            cartQuarantine(
-              requestedScope,
-              raw,
-              "invalid_scope_or_payload"
-            );
+            valid = false;
+
+            reason = "invalid_scope_or_payload";
+
 
           } else {
 
             restored = parsed.items
+
               .map(cartNormalizeLine)
+
               .filter(Boolean);
 
           }
 
+
         } catch (error) {
 
-          cartQuarantine(
-            requestedScope,
-            raw,
-            "invalid_json"
-          );
+          valid = false;
+
+          reason = "invalid_json";
 
         }
 
       }
 
+
+      if (!valid) {
+
+        cartQuarantine(
+          requestedScope,
+          raw,
+          reason
+        );
+
+      }
+
     }
 
-    // Ignore an older restoration if a newer auth transition occurred.
-    if (generation !== cartRestoreGeneration) {
+
+    // Ignore an obsolete restoration.
+
+    if (
+      generation !== cartRestoreGeneration
+    ) {
+
       return false;
+
     }
 
-    cartActiveScope = requestedScope;
+
+    cartActiveScope =
+      requestedScope;
+
 
     cartSet(restored);
 
-    // Persist only after the requested scope is active.
-    if (raw && restored.length) {
-      cartPersist();
-    }
 
     console.log(
-      "[GoodsbarnX/cart] Basket restored:",
+      "[GoodsbarnX/cart] Restored:",
       requestedScope,
       restored.length,
       "lines"
     );
 
+
     return true;
+
+
+  } catch (error) {
+
+    console.error(
+      "[GoodsbarnX/cart] Restoration failed:",
+      error
+    );
+
+    return false;
+
 
   } finally {
 
-    if (generation === cartRestoreGeneration) {
-      cartIsRestoring = false;
-    }
+    // Only the newest restoration can activate persistence.
 
-    if (generation === cartRestoreGeneration) {
+    if (
+      generation === cartRestoreGeneration
+    ) {
+
+      cartIsRestoring = false;
+
+
+      if (
+        cartActiveScope === requestedScope
+      ) {
+
+        // Rewrites normalized state and creates an empty
+        // scoped record when no previous basket existed.
+
+        cartPersist();
+
+      }
+
+
       updateCartBadge();
+
     }
 
   }
@@ -803,9 +1176,9 @@ async function cartRestore(user) {
 
 
 // ==========================================================================
-// ADD TO PROCUREMENT BASKET
+// 16. ADD TO PROCUREMENT BASKET
 //
-// Backward-compatible storefront signature:
+// Backward-compatible storefront API:
 //
 // addToCart(
 //   productId,
@@ -817,7 +1190,7 @@ async function cartRestore(user) {
 //   opts
 // )
 //
-// The function returns a truthy result object.
+// This records procurement intent only.
 // ==========================================================================
 
 function addToCart(
@@ -830,54 +1203,82 @@ function addToCart(
   opts
 ) {
 
-  const o = opts || {};
+  const options =
+    opts || {};
+
 
   if (!cartActiveScope) {
 
     console.warn(
-      "[GoodsbarnX/cart] Add refused: basket scope not restored."
+      "[GoodsbarnX/cart] Add refused: basket scope unavailable."
     );
 
     return {
+
       ok: false,
+
       reason: "basket_scope_unavailable"
+
     };
 
   }
 
-  const product = String(productId || "").trim();
+
+  const product =
+    String(productId || "").trim();
+
 
   if (!product) {
+
     return {
+
       ok: false,
+
       reason: "invalid_product"
+
     };
+
   }
 
-  let quantity = Math.floor(Number(qty));
 
-  if (!isFinite(quantity) || quantity < 1) {
+  let quantity =
+    Math.floor(Number(qty));
+
+
+  if (
+    !isFinite(quantity) ||
+    quantity < 1
+  ) {
+
     quantity = 1;
+
   }
 
-  const moq = Math.max(
-    1,
-    Math.floor(Number(o.moq) || 1)
-  );
+
+  const moq =
+    Math.max(
+      1,
+      Math.floor(Number(options.moq) || 1)
+    );
+
 
   if (quantity < moq) {
     quantity = moq;
   }
 
-  const basis = normalizeCartBasis(
-    o.price_basis
-  );
 
-  const numericPrice = Number(price);
+  const basis =
+    normalizeCartBasis(options.price_basis);
+
+
+  const numericPrice =
+    Number(price);
+
 
   const validPrice =
     isFinite(numericPrice) &&
     numericPrice >= 0;
+
 
   const snapshot = {
 
@@ -888,107 +1289,143 @@ function addToCart(
       basis,
 
     termsRef:
-      o.termsRef || null,
-
-    // Do not manufacture a verification timestamp.
-    capturedAt:
-      o.price_captured_at ||
-      o.price_timestamp ||
+      options.termsRef ||
+      options.terms_reference ||
       null,
 
-    // Storefront-supplied snapshots are not automatically
-    // considered server-verified.
+    capturedAt:
+      options.price_captured_at ||
+      options.price_timestamp ||
+      null,
+
     verificationStatus:
-      o.price_verification_status ||
-      "unverified"
+      "unverified",
+
+    verificationSource:
+      null
 
   };
+
 
   const line = {
 
     line_id:
       cartCreateId(),
 
+
     productId:
       product,
+
 
     distributorId:
       distributorId || null,
 
+
     name:
       String(name || "Product"),
 
+
     sku:
-      o.sku || null,
+      options.sku || null,
+
 
     brand:
-      o.brand || null,
+      options.brand || null,
+
 
     image_url:
-      o.image_url || null,
+      options.image_url || null,
+
 
     distributorName:
       distributorName || "Distributor",
 
+
     principal_id:
-      o.principal_id || null,
+      options.principal_id || null,
+
 
     principal_type:
-      o.principal_type || null,
+      options.principal_type || null,
+
 
     qty:
       quantity,
 
+
     moq:
       moq,
 
+
     unit:
-      o.unit || null,
+      options.unit || null,
+
 
     currency:
-      o.currency || "NGN",
+      options.currency || "NGN",
+
 
     price_snapshot:
       snapshot,
 
+
     price_verification_status:
-      snapshot.verificationStatus,
+      "unverified",
+
 
     stock_evidence:
       cartNormalizeStockEvidence(
-        o.stock_evidence
+        options.stock_evidence
       ),
 
+
     stock_snapshot:
-      o.stock_snapshot || null,
+      options.stock_snapshot || null,
+
 
     relationship_status_at_add:
-      o.relationship_status_at_add || "unknown",
+      options.relationship_status_at_add || "unknown",
+
 
     created_at:
-      new Date().toISOString(),
+      cartNow(),
+
 
     updated_at:
-      new Date().toISOString()
+      cartNow()
 
   };
 
-  const existing = cartFindMatchingLine(line);
+
+  const existing =
+    cartFindMatchingLine(line);
+
 
   if (existing) {
 
     existing.qty += quantity;
 
     existing.updated_at =
-      new Date().toISOString();
+      cartNow();
 
-    // A newly supplied snapshot may update evidence,
-    // but does not silently change the commercial identity.
-    if (snapshot.capturedAt) {
-      existing.price_snapshot = snapshot;
-      existing.price_verification_status =
-        snapshot.verificationStatus;
-    }
+
+    // Refresh descriptive data without silently changing
+    // commercial terms or verified price evidence.
+
+    existing.name =
+      line.name;
+
+    existing.sku =
+      line.sku || existing.sku;
+
+    existing.brand =
+      line.brand || existing.brand;
+
+    existing.image_url =
+      line.image_url || existing.image_url;
+
+    existing.distributorName =
+      line.distributorName;
 
   } else {
 
@@ -996,43 +1433,59 @@ function addToCart(
 
   }
 
-  cartPersist();
+
+  const persisted =
+    cartPersist();
+
 
   updateCartBadge();
+
 
   try {
 
     document.dispatchEvent(
-      new CustomEvent("goodsbarnx:cart-added", {
+      new CustomEvent(
+        "goodsbarnx:cart-added",
+        {
 
-        detail: {
+          detail: {
 
-          productId: product,
+            productId:
+              product,
 
-          line_id: existing
-            ? existing.line_id
-            : line.line_id,
+            line_id:
+              existing
+                ? existing.line_id
+                : line.line_id,
 
-          name: name,
+            name:
+              line.name,
 
-          quantity: quantity
+            quantity:
+              quantity
+
+          }
 
         }
-
-      })
+      )
     );
 
-  } catch (_) {}
+  } catch (error) {}
+
 
   return {
 
     ok: true,
 
-    line_id: existing
-      ? existing.line_id
-      : line.line_id,
+    persisted: persisted,
 
-    merged: !!existing
+    line_id:
+      existing
+        ? existing.line_id
+        : line.line_id,
+
+    merged:
+      !!existing
 
   };
 
@@ -1040,140 +1493,279 @@ function addToCart(
 
 
 // ==========================================================================
-// LINE MUTATIONS
+// 17. LINE LOOKUP
+// ==========================================================================
+
+function cartFindLine(lineId) {
+
+  return cartGet().find(function (item) {
+
+    return (
+      String(item.line_id) ===
+      String(lineId)
+    );
+
+  }) || null;
+
+}
+
+
+// ==========================================================================
+// 18. QUANTITY UPDATE
+//
+// Mutations are line_id based.
+// Product-ID bulk mutation is not supported.
 // ==========================================================================
 
 function setCartQty(lineId, quantity) {
 
-  const lines = cartGet();
+  const item =
+    cartFindLine(lineId);
 
-  const item = lines.find(function (line) {
-    return line.line_id === lineId;
-  });
 
   if (!item) {
+
     return {
+
       ok: false,
+
       reason: "line_not_found"
+
     };
+
   }
 
-  let q = Math.floor(Number(quantity));
 
-  if (!isFinite(q) || q <= 0) {
+  let q =
+    Math.floor(Number(quantity));
+
+
+  if (
+    !isFinite(q) ||
+    q <= 0
+  ) {
+
     return removeFromCart(lineId);
+
   }
 
-  q = Math.max(
-    q,
-    Number(item.moq) || 1
-  );
+
+  const moq =
+    Math.max(
+      1,
+      Number(item.moq) || 1
+    );
+
+
+  q = Math.max(q, moq);
+
 
   item.qty = q;
 
   item.updated_at =
-    new Date().toISOString();
+    cartNow();
 
-  cartPersist();
+
+  const persisted =
+    cartPersist();
+
 
   updateCartBadge();
 
   renderCart();
 
+
   return {
+
     ok: true,
+
+    persisted: persisted,
+
     line_id: lineId,
+
     quantity: q
-  };
 
-}
-
-
-function removeFromCart(lineId) {
-
-  const lines = cartGet();
-
-  const index = lines.findIndex(function (line) {
-    return line.line_id === lineId;
-  });
-
-  if (index === -1) {
-    return {
-      ok: false,
-      reason: "line_not_found"
-    };
-  }
-
-  lines.splice(index, 1);
-
-  cartPersist();
-
-  updateCartBadge();
-
-  renderCart();
-
-  return {
-    ok: true,
-    line_id: lineId
-  };
-
-}
-
-
-function clearCart() {
-
-  cartSet([]);
-
-  cartPersist();
-
-  updateCartBadge();
-
-  renderCart();
-
-  return {
-    ok: true
-  };
-
-}
-
-
-function clearCartGroup(distributorId) {
-
-  const lines = cartGet();
-
-  const remaining = lines.filter(function (line) {
-    return line.distributorId !== distributorId;
-  });
-
-  cartSet(remaining);
-
-  cartPersist();
-
-  updateCartBadge();
-
-  renderCart();
-
-  return {
-    ok: true
   };
 
 }
 
 
 // ==========================================================================
-// BADGE
+// 19. REMOVE LINE
+// ==========================================================================
+
+function removeFromCart(lineId) {
+
+  const lines =
+    cartGet();
+
+
+  const index =
+    lines.findIndex(function (item) {
+
+      return (
+        String(item.line_id) ===
+        String(lineId)
+      );
+
+    });
+
+
+  if (index === -1) {
+
+    return {
+
+      ok: false,
+
+      reason: "line_not_found"
+
+    };
+
+  }
+
+
+  lines.splice(index, 1);
+
+
+  const persisted =
+    cartPersist();
+
+
+  updateCartBadge();
+
+  renderCart();
+
+
+  return {
+
+    ok: true,
+
+    persisted: persisted,
+
+    line_id: lineId
+
+  };
+
+}
+
+
+// ==========================================================================
+// 20. CLEAR BASKET
+// ==========================================================================
+
+function clearCart() {
+
+  if (!cartActiveScope) {
+
+    return {
+
+      ok: false,
+
+      reason: "basket_scope_unavailable"
+
+    };
+
+  }
+
+
+  cartSet([]);
+
+
+  const persisted =
+    cartPersist();
+
+
+  updateCartBadge();
+
+  renderCart();
+
+
+  return {
+
+    ok: true,
+
+    persisted: persisted
+
+  };
+
+}
+
+
+// ==========================================================================
+// 21. CLEAR DISTRIBUTOR GROUP
+// ==========================================================================
+
+function clearCartGroup(distributorId) {
+
+  if (!cartActiveScope) {
+
+    return {
+
+      ok: false,
+
+      reason: "basket_scope_unavailable"
+
+    };
+
+  }
+
+
+  const target =
+    String(distributorId || "");
+
+
+  const remaining =
+    cartGet().filter(function (item) {
+
+      return (
+        String(item.distributorId || "") !==
+        target
+      );
+
+    });
+
+
+  cartSet(remaining);
+
+
+  const persisted =
+    cartPersist();
+
+
+  updateCartBadge();
+
+  renderCart();
+
+
+  return {
+
+    ok: true,
+
+    persisted: persisted
+
+  };
+
+}
+
+
+// ==========================================================================
+// 22. BASKET COUNTS
 // ==========================================================================
 
 function cartTotalUnits() {
 
   return cartGet().reduce(function (sum, item) {
 
-    const quantity = Number(item.qty);
+    const quantity =
+      Number(item.qty);
+
 
     return sum + (
+
       isFinite(quantity) && quantity > 0
         ? quantity
         : 0
+
     );
 
   }, 0);
@@ -1181,16 +1773,33 @@ function cartTotalUnits() {
 }
 
 
+function cartTotalLines() {
+
+  return cartGet().length;
+
+}
+
+
+// ==========================================================================
+// 23. BADGE
+// ==========================================================================
+
 function updateCartBadge() {
 
   const badge =
     document.getElementById("cart-badge");
 
+
   if (!badge) return;
 
-  const units = cartTotalUnits();
 
-  badge.textContent = units;
+  const units =
+    cartTotalUnits();
+
+
+  badge.textContent =
+    units > 99 ? "99+" : String(units);
+
 
   badge.style.display =
     units > 0 ? "block" : "none";
@@ -1199,16 +1808,18 @@ function updateCartBadge() {
 
 
 // ==========================================================================
-// STOCK INTELLIGENCE
+// 24. STOCK INTELLIGENCE CONTEXT
 //
-// No distributor-specific rows means UNKNOWN.
-// Never infer healthy stock from missing data.
+// No distributor-specific intelligence rows = UNKNOWN.
+//
+// Intelligence signals do not establish confirmed inventory.
 // ==========================================================================
 
 function getCartEngineContext(distributorId) {
 
   const snapshot =
     window.goodsbarnxLastReplenishmentSnapshot || null;
+
 
   if (
     !snapshot ||
@@ -1225,35 +1836,46 @@ function getCartEngineContext(distributorId) {
 
       freshnessMs: null,
 
-      updatedAt: null
+      updatedAt: null,
+
+      rowCount: 0
 
     };
 
   }
 
-  const rows = snapshot.rows.filter(function (row) {
 
-    return (
-      String(row.distributor_id) ===
-      String(distributorId)
-    );
+  const rows =
+    snapshot.rows.filter(function (row) {
 
-  });
+      return (
+
+        String(row.distributor_id) ===
+        String(distributorId)
+
+      );
+
+    });
+
 
   const updatedAt =
     snapshot.generatedAt || null;
+
 
   const captured =
     updatedAt
       ? new Date(updatedAt).getTime()
       : NaN;
 
+
   const freshnessMs =
     isFinite(captured)
       ? Date.now() - captured
       : null;
 
+
   let source = "engine";
+
 
   if (
     freshnessMs === null ||
@@ -1271,6 +1893,7 @@ function getCartEngineContext(distributorId) {
 
   }
 
+
   if (!rows.length) {
 
     return {
@@ -1283,11 +1906,14 @@ function getCartEngineContext(distributorId) {
 
       freshnessMs: freshnessMs,
 
-      updatedAt: updatedAt
+      updatedAt: updatedAt,
+
+      rowCount: 0
 
     };
 
   }
+
 
   const rank = {
 
@@ -1301,13 +1927,16 @@ function getCartEngineContext(distributorId) {
 
   };
 
+
   let worst = "UNKNOWN";
+
 
   rows.forEach(function (row) {
 
-    const urgency = String(
-      row.urgency || "UNKNOWN"
-    ).toUpperCase();
+    const urgency =
+      String(row.urgency || "UNKNOWN")
+        .toUpperCase();
+
 
     if (
       Object.prototype.hasOwnProperty.call(
@@ -1323,11 +1952,14 @@ function getCartEngineContext(distributorId) {
 
   });
 
+
   let stockState = "unknown";
+
 
   if (worst === "HIGH") {
     stockState = "depleting";
   }
+
 
   return {
 
@@ -1339,7 +1971,9 @@ function getCartEngineContext(distributorId) {
 
     freshnessMs: freshnessMs,
 
-    updatedAt: updatedAt
+    updatedAt: updatedAt,
+
+    rowCount: rows.length
 
   };
 
@@ -1347,44 +1981,61 @@ function getCartEngineContext(distributorId) {
 
 
 // ==========================================================================
-// PRICE AND RELATIONSHIP READINESS
+// 25. MOQ READINESS
 // ==========================================================================
 
 function guardMoqSatisfied(item) {
 
-  const qty = Number(item.qty) || 0;
+  const quantity =
+    Number(item.qty) || 0;
 
-  const moq = Number(item.moq) || 1;
 
-  if (qty < moq) {
+  const moq =
+    Number(item.moq) || 1;
+
+
+  if (quantity < moq) {
 
     return {
 
       ok: false,
 
       reasons: [
+
         "moq_not_met:" +
         item.name +
-        ":need " + moq +
-        ", have " + qty
+        ":need " +
+        moq +
+        ", have " +
+        quantity
+
       ]
 
     };
 
   }
 
+
   return {
+
     ok: true,
+
     reasons: []
+
   };
 
 }
 
 
+// ==========================================================================
+// 26. PRICE READINESS
+// ==========================================================================
+
 function guardPriceSnapshotFresh(item) {
 
   const status =
     cartGetPriceVerification(item);
+
 
   if (
     status === "verified_public" ||
@@ -1393,21 +2044,27 @@ function guardPriceSnapshotFresh(item) {
   ) {
 
     return {
+
       ok: true,
+
       reasons: []
+
     };
 
   }
+
 
   return {
 
     ok: false,
 
     reasons: [
+
       "price_verification_required:" +
       item.name +
       ":" +
       status
+
     ]
 
   };
@@ -1415,39 +2072,26 @@ function guardPriceSnapshotFresh(item) {
 }
 
 
+// ==========================================================================
+// 27. RELATIONSHIP READINESS
+//
+// Historical status captured when a line was added is not proof
+// of a current active trade relationship.
+//
+// Phase 1 has no trusted live relationship verification here.
+// ==========================================================================
+
 function guardRelationshipActive(group) {
-
-  const relationships = group.items.map(function (item) {
-
-    return String(
-      item.relationship_status_at_add || "unknown"
-    ).toLowerCase();
-
-  });
-
-  const statuses = Array.from(
-    new Set(relationships)
-  );
-
-  if (
-    statuses.length === 1 &&
-    statuses[0] === "active"
-  ) {
-
-    return {
-      ok: true,
-      reasons: []
-    };
-
-  }
 
   return {
 
     ok: false,
 
     reasons: [
+
       "relationship_action_required:" +
       group.distributorName
+
     ]
 
   };
@@ -1456,21 +2100,66 @@ function guardRelationshipActive(group) {
 
 
 // ==========================================================================
-// GROUPING
+// 28. STOCK READINESS
+// ==========================================================================
+
+function guardStockConfirmed(group) {
+
+  const confirmed =
+    group.items.every(
+      cartHasTrustedStockEvidence
+    );
+
+
+  if (confirmed) {
+
+    return {
+
+      ok: true,
+
+      reasons: []
+
+    };
+
+  }
+
+
+  return {
+
+    ok: false,
+
+    reasons: [
+
+      "stock_confirmation_required:" +
+      group.distributorName
+
+    ]
+
+  };
+
+}
+
+
+// ==========================================================================
+// 29. GROUPING
 //
-// Lines are grouped by distributor for review.
-// They remain distinct commercial lines.
+// Distributor grouping does not merge commercial lines.
+//
+// Subtotals are separated by currency.
 // ==========================================================================
 
 function getCartGroups() {
 
-  const groups = Object.create(null);
+  const groups =
+    Object.create(null);
+
 
   cartGet().forEach(function (item) {
 
     const key =
       item.distributorId ||
       "__unassigned__";
+
 
     if (!groups[key]) {
 
@@ -1480,45 +2169,71 @@ function getCartGroups() {
           item.distributorId || null,
 
         distributorName:
-          item.distributorName || "Unassigned distributor",
+          item.distributorName ||
+          "Unassigned distributor",
 
         items: [],
 
-        subtotal: {
+        subtotalByCurrency:
+          Object.create(null),
 
-          gross: 0,
+        readiness:
+          "needs_review",
 
-          net: 0,
+        readiness_reasons: [],
 
-          currency: item.currency || "NGN"
-
-        }
+        engineContext:
+          null
 
       };
 
     }
 
-    const group = groups[key];
+
+    const group =
+      groups[key];
+
 
     group.items.push(item);
 
-    const price = Number(
-      item.price_snapshot &&
-      item.price_snapshot.value
-    );
 
-    const qty = Number(item.qty) || 0;
+    const currency =
+      String(item.currency || "NGN");
+
+
+    if (!group.subtotalByCurrency[currency]) {
+
+      group.subtotalByCurrency[currency] = {
+
+        amount: 0,
+
+        lines: 0
+
+      };
+
+    }
+
+
+    const price =
+      Number(
+        item.price_snapshot &&
+        item.price_snapshot.value
+      );
+
+
+    const quantity =
+      Number(item.qty) || 0;
+
 
     if (
       isFinite(price) &&
       price >= 0
     ) {
 
-      group.subtotal.gross +=
-        price * qty;
+      group.subtotalByCurrency[currency].amount +=
+        price * quantity;
 
-      group.subtotal.net +=
-        price * qty;
+      group.subtotalByCurrency[currency].lines++;
 
     }
 
@@ -1527,10 +2242,13 @@ function getCartGroups() {
 
   return Object.keys(groups).map(function (key) {
 
-    const group = groups[key];
+    const group =
+      groups[key];
+
 
     group.engineContext =
       getCartEngineContext(group.distributorId);
+
 
     const reasons = [];
 
@@ -1539,29 +2257,55 @@ function getCartGroups() {
     let review = false;
 
 
+    // MOQ assessment.
+
     group.items.forEach(function (item) {
 
       const moq =
         guardMoqSatisfied(item);
 
-      const price =
-        guardPriceSnapshotFresh(item);
 
       if (!moq.ok) {
-        blocked = true;
-        reasons.push.apply(reasons, moq.reasons);
-      }
 
-      if (!price.ok) {
-        review = true;
-        reasons.push.apply(reasons, price.reasons);
+        blocked = true;
+
+        reasons.push.apply(
+          reasons,
+          moq.reasons
+        );
+
       }
 
     });
 
 
+    // Commercial verification.
+
+    group.items.forEach(function (item) {
+
+      const price =
+        guardPriceSnapshotFresh(item);
+
+
+      if (!price.ok) {
+
+        review = true;
+
+        reasons.push.apply(
+          reasons,
+          price.reasons
+        );
+
+      }
+
+    });
+
+
+    // Current relationship verification.
+
     const relationship =
       guardRelationshipActive(group);
+
 
     if (!relationship.ok) {
 
@@ -1575,6 +2319,26 @@ function getCartGroups() {
     }
 
 
+    // Current stock verification.
+
+    const stock =
+      guardStockConfirmed(group);
+
+
+    if (!stock.ok) {
+
+      review = true;
+
+      reasons.push.apply(
+        reasons,
+        stock.reasons
+      );
+
+    }
+
+
+    // Intelligence freshness is separately disclosed.
+
     if (
       group.engineContext.source !== "engine"
     ) {
@@ -1582,7 +2346,7 @@ function getCartGroups() {
       review = true;
 
       reasons.push(
-        "stock_confirmation_required:" +
+        "stock_intelligence_unavailable:" +
         group.distributorName
       );
 
@@ -1597,7 +2361,9 @@ function getCartGroups() {
           : "ready";
 
 
-    group.readiness_reasons = reasons;
+    group.readiness_reasons =
+      Array.from(new Set(reasons));
+
 
     return group;
 
@@ -1607,7 +2373,10 @@ function getCartGroups() {
 
 
 // ==========================================================================
-// READINESS LABELS
+// 30. READINESS LABELS
+//
+// These labels describe preparation state.
+// They do not claim RFQ submission or distributor acceptance.
 // ==========================================================================
 
 function cartReadinessLabel(group) {
@@ -1616,29 +2385,50 @@ function cartReadinessLabel(group) {
     return "BLOCKED";
   }
 
-  const reasons = group.readiness_reasons || [];
 
-  if (reasons.some(function (reason) {
-    return reason.indexOf("relationship_") === 0;
-  })) {
+  const reasons =
+    group.readiness_reasons || [];
+
+
+  if (
+    reasons.some(function (reason) {
+      return reason.indexOf("relationship_") === 0;
+    })
+  ) {
+
     return "RELATIONSHIP ACTION REQUIRED";
+
   }
 
-  if (reasons.some(function (reason) {
-    return reason.indexOf("stock_") === 0;
-  })) {
+
+  if (
+    reasons.some(function (reason) {
+      return (
+        reason.indexOf("stock_") === 0
+      );
+    })
+  ) {
+
     return "STOCK CONFIRMATION REQUIRED";
+
   }
 
-  if (reasons.some(function (reason) {
-    return reason.indexOf("price_") === 0;
-  })) {
+
+  if (
+    reasons.some(function (reason) {
+      return reason.indexOf("price_") === 0;
+    })
+  ) {
+
     return "COMMERCIAL VERIFICATION REQUIRED";
+
   }
+
 
   if (group.readiness === "ready") {
     return "READY FOR REVIEW";
   }
+
 
   return "COMMERCIAL VERIFICATION REQUIRED";
 
@@ -1646,7 +2436,189 @@ function cartReadinessLabel(group) {
 
 
 // ==========================================================================
-// RENDER
+// 31. FORMATTING
+// ==========================================================================
+
+function cartFormatMoney(value, currency) {
+
+  const amount =
+    Number(value);
+
+
+  if (!isFinite(amount)) {
+    return "Pending verification";
+  }
+
+
+  const code =
+    String(currency || "NGN");
+
+
+  try {
+
+    return new Intl.NumberFormat(
+      "en-NG",
+      {
+
+        style: "currency",
+
+        currency: code,
+
+        minimumFractionDigits: 0,
+
+        maximumFractionDigits: 2
+
+      }
+    ).format(amount);
+
+  } catch (error) {
+
+    return (
+      code +
+      " " +
+      amount.toLocaleString("en-NG")
+    );
+
+  }
+
+}
+
+
+function formatCartAge(ms) {
+
+  if (
+    ms == null ||
+    ms < 0
+  ) {
+
+    return "unknown";
+
+  }
+
+
+  const minutes =
+    Math.floor(ms / 60000);
+
+
+  if (minutes < 1) {
+    return "<1m";
+  }
+
+
+  if (minutes < 60) {
+    return minutes + "m";
+  }
+
+
+  const hours =
+    Math.floor(minutes / 60);
+
+
+  if (hours < 24) {
+    return hours + "h";
+  }
+
+
+  return (
+    Math.floor(hours / 24) +
+    "d"
+  );
+
+}
+
+
+// ==========================================================================
+// 32. REASON HUMANISATION
+// ==========================================================================
+
+function humanizeCartReason(reason) {
+
+  const value =
+    String(reason || "");
+
+
+  if (
+    value.indexOf("moq_not_met:") === 0
+  ) {
+
+    return "Minimum order quantity has not been met.";
+
+  }
+
+
+  if (
+    value.indexOf("price_verification_required:") === 0
+  ) {
+
+    return "Current commercial price and terms require verification.";
+
+  }
+
+
+  if (
+    value.indexOf("relationship_action_required:") === 0
+  ) {
+
+    return "Current eligible distributor trade relationship requires verification.";
+
+  }
+
+
+  if (
+    value.indexOf("stock_confirmation_required:") === 0
+  ) {
+
+    return "Sellable stock availability requires distributor confirmation.";
+
+  }
+
+
+  if (
+    value.indexOf("stock_intelligence_unavailable:") === 0
+  ) {
+
+    return "Stock intelligence is unavailable or has no current evidence for this distributor.";
+
+  }
+
+
+  return value;
+
+}
+
+
+// ==========================================================================
+// 33. HTML ESCAPING
+// ==========================================================================
+
+function escapeCartHtml(value) {
+
+  return String(
+    value == null ? "" : value
+  )
+
+    .replace(/&/g, "&amp;")
+
+    .replace(/</g, "&lt;")
+
+    .replace(/>/g, "&gt;")
+
+    .replace(/"/g, "&quot;")
+
+    .replace(/'/g, "&#039;");
+
+}
+
+
+function escapeCartAttr(value) {
+
+  return escapeCartHtml(value);
+
+}
+
+
+// ==========================================================================
+// 34. RENDER — MAIN CONSOLE
 // ==========================================================================
 
 function renderCart() {
@@ -1654,9 +2626,13 @@ function renderCart() {
   const container =
     document.getElementById("cart-content");
 
+
   if (!container) return;
 
-  const lines = cartGet();
+
+  const lines =
+    cartGet();
+
 
   if (!lines.length) {
 
@@ -1664,13 +2640,17 @@ function renderCart() {
 
       <section class="gbx-pro-empty">
 
-        <div class="gbx-pro-empty-mark">GBX</div>
+        <div class="gbx-pro-empty-mark">
+          GBX
+        </div>
 
         <div class="gbx-pro-eyebrow">
           PROCUREMENT WORKSPACE
         </div>
 
-        <h2>Procurement basket is empty</h2>
+        <h2>
+          Procurement basket is empty
+        </h2>
 
         <p>
           Select products from distributor catalogues
@@ -1685,12 +2665,68 @@ function renderCart() {
 
     `;
 
+
     return;
 
   }
 
 
-  const groups = getCartGroups();
+  const groups =
+    getCartGroups();
+
+
+  const indicativeValues =
+    Object.create(null);
+
+
+  lines.forEach(function (item) {
+
+    const currency =
+      String(item.currency || "NGN");
+
+
+    const price =
+      Number(
+        item.price_snapshot &&
+        item.price_snapshot.value
+      );
+
+
+    if (
+      !isFinite(price) ||
+      price < 0
+    ) {
+      return;
+    }
+
+
+    if (!indicativeValues[currency]) {
+      indicativeValues[currency] = 0;
+    }
+
+
+    indicativeValues[currency] +=
+      price * (Number(item.qty) || 0);
+
+  });
+
+
+  const indicativeHtml =
+    Object.keys(indicativeValues).map(function (currency) {
+
+      return `
+
+        <strong>
+          ${cartFormatMoney(
+            indicativeValues[currency],
+            currency
+          )}
+        </strong>
+
+      `;
+
+    }).join("");
+
 
   container.innerHTML = `
 
@@ -1704,7 +2740,9 @@ function renderCart() {
             GOODSBARNX / PROCUREMENT INTELLIGENCE
           </div>
 
-          <h2>Procurement Basket</h2>
+          <h2>
+            Procurement Basket
+          </h2>
 
           <p>
             Consolidated demand, distributor allocation
@@ -1715,9 +2753,13 @@ function renderCart() {
 
         <div class="gbx-pro-header-meta">
 
-          <span>${lines.length} commercial lines</span>
+          <span>
+            ${lines.length} commercial lines
+          </span>
 
-          <span>${cartTotalUnits()} total units</span>
+          <span>
+            ${cartTotalUnits()} total units
+          </span>
 
         </div>
 
@@ -1726,11 +2768,14 @@ function renderCart() {
 
       <div class="gbx-pro-notice">
 
-        <strong>Procurement intent workspace</strong>
+        <strong>
+          Procurement intent workspace
+        </strong>
 
         <span>
-          This basket is not an order, confirmed stock
-          reservation or submitted RFQ.
+          No RFQ or order has been sent.
+          No stock has been reserved.
+          This console records procurement intent only.
         </span>
 
       </div>
@@ -1748,35 +2793,20 @@ function renderCart() {
         <div>
 
           <span class="gbx-pro-eyebrow">
-            CURRENT PROCUREMENT VALUE
+            INDICATIVE PROCUREMENT VALUE
           </span>
 
-          <strong>
-            ${cartFormatMoney(
-              lines.reduce(function (sum, item) {
-
-                const value = Number(
-                  item.price_snapshot &&
-                  item.price_snapshot.value
-                );
-
-                return sum +
-                  (
-                    isFinite(value) && value >= 0
-                      ? value * (Number(item.qty) || 0)
-                      : 0
-                  );
-
-              }, 0)
-            )}
-          </strong>
+          <div class="gbx-pro-total-values">
+            ${indicativeHtml || "<strong>Pending verification</strong>"}
+          </div>
 
           <small>
-            Indicative only. Unverified prices excluded
-            from commercial commitment.
+            Indicative only. These values are not
+            verified commercial commitments.
           </small>
 
         </div>
+
 
         <button
           type="button"
@@ -1792,13 +2822,14 @@ function renderCart() {
 
   `;
 
+
   bindCartEvents(container);
 
 }
 
 
 // ==========================================================================
-// GROUP RENDER
+// 35. DISTRIBUTOR GROUP RENDER
 // ==========================================================================
 
 function renderCartGroupHtml(group) {
@@ -1806,12 +2837,73 @@ function renderCartGroupHtml(group) {
   const context =
     group.engineContext || {};
 
-  const stockLabel =
-    context.source === "engine"
-      ? "Stock intelligence signal available"
-      : context.source === "stale"
-        ? "Stock intelligence signal is stale"
-        : "Stock intelligence unavailable";
+
+  let stockLabel =
+    "Stock intelligence unavailable";
+
+
+  if (context.source === "engine") {
+
+    stockLabel =
+      context.rowCount +
+      " stock intelligence row(s) available. " +
+      "Sellable inventory remains unconfirmed.";
+
+  } else if (context.source === "stale") {
+
+    stockLabel =
+      "Stock intelligence signal is stale.";
+
+  }
+
+
+  const subtotalHtml =
+    Object.keys(group.subtotalByCurrency)
+      .map(function (currency) {
+
+        const subtotal =
+          group.subtotalByCurrency[currency];
+
+
+        return `
+
+          <strong>
+            ${cartFormatMoney(
+              subtotal.amount,
+              currency
+            )}
+          </strong>
+
+        `;
+
+      })
+      .join("");
+
+
+  const reasonsHtml =
+    group.readiness_reasons.length
+      ? `
+
+        <div class="gbx-pro-reasons">
+
+          ${group.readiness_reasons.map(function (reason) {
+
+            return `
+
+              <div>
+                ${escapeCartHtml(
+                  humanizeCartReason(reason)
+                )}
+              </div>
+
+            `;
+
+          }).join("")}
+
+        </div>
+
+      `
+      : "";
 
 
   return `
@@ -1832,7 +2924,9 @@ function renderCartGroupHtml(group) {
           </span>
 
           <h3>
-            ${escapeCartHtml(group.distributorName)}
+            ${escapeCartHtml(
+              group.distributorName
+            )}
           </h3>
 
           <span class="gbx-pro-group-count">
@@ -1841,10 +2935,13 @@ function renderCartGroupHtml(group) {
 
         </div>
 
+
         <div class="gbx-pro-readiness">
 
           <span
-            class="gbx-pro-status gbx-pro-status-${group.readiness}"
+            class="gbx-pro-status gbx-pro-status-${escapeCartAttr(
+              group.readiness
+            )}"
           >
             ${cartReadinessLabel(group)}
           </span>
@@ -1872,36 +2969,18 @@ function renderCartGroupHtml(group) {
 
       <div class="gbx-pro-group-foot">
 
-        <span>Indicative group value</span>
+        <span>
+          Indicative group value
+        </span>
 
-        <strong>
-          ${cartFormatMoney(group.subtotal.net)}
-        </strong>
+        <div>
+          ${subtotalHtml || "Pending"}
+        </div>
 
       </div>
 
 
-      ${
-        group.readiness_reasons.length
-          ? `
-            <div class="gbx-pro-reasons">
-
-              ${group.readiness_reasons.map(function (reason) {
-
-                return `
-                  <div>
-                    ${escapeCartHtml(
-                      humanizeCartReason(reason)
-                    )}
-                  </div>
-                `;
-
-              }).join("")}
-
-            </div>
-          `
-          : ""
-      }
+      ${reasonsHtml}
 
     </article>
 
@@ -1911,7 +2990,7 @@ function renderCartGroupHtml(group) {
 
 
 // ==========================================================================
-// LINE RENDER
+// 36. LINE RENDER
 // ==========================================================================
 
 function renderCartItemHtml(item) {
@@ -1919,35 +2998,53 @@ function renderCartItemHtml(item) {
   const snap =
     item.price_snapshot || {};
 
+
   const price =
     Number(snap.value);
+
 
   const validPrice =
     isFinite(price) && price >= 0;
 
+
   const quantity =
     Number(item.qty) || 1;
 
+
   const lineValue =
-    validPrice ? price * quantity : null;
+    validPrice
+      ? price * quantity
+      : null;
+
 
   const verification =
     cartGetPriceVerification(item);
 
+
   const image =
     item.image_url
+
       ? `
+
         <img
           src="${escapeCartAttr(item.image_url)}"
           alt=""
           loading="lazy"
         >
+
       `
+
       : `
+
         <div class="gbx-pro-image-placeholder">
           GBX
         </div>
+
       `;
+
+
+  const evidenceLabel =
+    cartStockEvidenceLabel(item.stock_evidence);
 
 
   return `
@@ -1963,6 +3060,7 @@ function renderCartItemHtml(item) {
           ${image}
         </div>
 
+
         <div class="gbx-pro-product-info">
 
           <strong>
@@ -1970,11 +3068,19 @@ function renderCartItemHtml(item) {
           </strong>
 
           <span>
-            ${escapeCartHtml(item.sku || "SKU not supplied")}
+            ${escapeCartHtml(
+              item.sku || "SKU not supplied"
+            )}
           </span>
 
           <small>
-            ${escapeCartHtml(item.distributorName)}
+            ${escapeCartHtml(
+              item.distributorName
+            )}
+          </small>
+
+          <small>
+            ${escapeCartHtml(evidenceLabel)}
           </small>
 
         </div>
@@ -1995,10 +3101,14 @@ function renderCartItemHtml(item) {
         </strong>
 
         <span
-          class="gbx-pro-verification gbx-pro-verification-${escapeCartAttr(verification)}"
+          class="gbx-pro-verification gbx-pro-verification-${escapeCartAttr(
+            verification
+          )}"
         >
           ${escapeCartHtml(
-            verification.replace(/_/g, " ").toUpperCase()
+            verification
+              .replace(/_/g, " ")
+              .toUpperCase()
           )}
         </span>
 
@@ -2022,7 +3132,9 @@ function renderCartItemHtml(item) {
             −
           </button>
 
-          <span>${quantity}</span>
+          <span>
+            ${quantity}
+          </span>
 
           <button
             type="button"
@@ -2037,6 +3149,7 @@ function renderCartItemHtml(item) {
 
         <small>
           MOQ: ${Number(item.moq) || 1}
+          ${item.unit ? escapeCartHtml(item.unit) : ""}
         </small>
 
       </div>
@@ -2049,12 +3162,21 @@ function renderCartItemHtml(item) {
         </span>
 
         <strong>
+
           ${
             lineValue === null
+
               ? "Pending"
-              : cartFormatMoney(lineValue)
+
+              : cartFormatMoney(
+                  lineValue,
+                  item.currency
+                )
+
           }
+
         </strong>
+
 
         <button
           type="button"
@@ -2075,14 +3197,18 @@ function renderCartItemHtml(item) {
 
 
 // ==========================================================================
-// EVENTS
+// 37. EVENT BINDING
 // ==========================================================================
 
 function bindCartEvents(container) {
 
-  if (container.__gbxProcurementBound) return;
+  if (container.__gbxProcurementBound) {
+    return;
+  }
+
 
   container.__gbxProcurementBound = true;
+
 
   container.addEventListener(
     "click",
@@ -2092,16 +3218,22 @@ function bindCartEvents(container) {
 }
 
 
+// ==========================================================================
+// 38. EVENT HANDLER
+// ==========================================================================
+
 function handleCartClick(event) {
 
-  const target = event.target.closest(
-    "[data-cart-action]"
-  );
+  const target =
+    event.target.closest("[data-cart-action]");
+
 
   if (!target) return;
 
+
   const action =
     target.getAttribute("data-cart-action");
+
 
   const lineId =
     target.getAttribute("data-line-id");
@@ -2111,16 +3243,20 @@ function handleCartClick(event) {
 
     event.preventDefault();
 
-    const item = cartGet().find(function (line) {
-      return line.line_id === lineId;
-    });
+
+    const item =
+      cartFindLine(lineId);
+
 
     if (item) {
+
       setCartQty(
         lineId,
         Number(item.qty) + 1
       );
+
     }
+
 
     return;
 
@@ -2131,16 +3267,20 @@ function handleCartClick(event) {
 
     event.preventDefault();
 
-    const item = cartGet().find(function (line) {
-      return line.line_id === lineId;
-    });
+
+    const item =
+      cartFindLine(lineId);
+
 
     if (item) {
+
       setCartQty(
         lineId,
         Number(item.qty) - 1
       );
+
     }
+
 
     return;
 
@@ -2162,6 +3302,7 @@ function handleCartClick(event) {
 
     event.preventDefault();
 
+
     if (
       window.confirm(
         "Clear all procurement lines from this basket?"
@@ -2178,131 +3319,19 @@ function handleCartClick(event) {
 
 
 // ==========================================================================
-// FORMATTING
-// ==========================================================================
-
-function cartFormatMoney(value) {
-
-  const amount = Number(value);
-
-  if (!isFinite(amount)) {
-    return "Pending verification";
-  }
-
-  return "₦" + amount.toLocaleString(
-    "en-NG",
-    {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2
-    }
-  );
-
-}
-
-
-function formatCartAge(ms) {
-
-  if (ms == null || ms < 0) {
-    return "unknown";
-  }
-
-  const minutes =
-    Math.floor(ms / 60000);
-
-  if (minutes < 1) return "<1m";
-
-  if (minutes < 60) {
-    return minutes + "m";
-  }
-
-  const hours =
-    Math.floor(minutes / 60);
-
-  if (hours < 24) {
-    return hours + "h";
-  }
-
-  return Math.floor(hours / 24) + "d";
-
-}
-
-
-function humanizeCartReason(reason) {
-
-  const value = String(reason || "");
-
-  if (value.indexOf("moq_not_met:") === 0) {
-    return "Minimum order quantity has not been met.";
-  }
-
-  if (value.indexOf("price_verification_required:") === 0) {
-    return "Current commercial price and terms require verification.";
-  }
-
-  if (value.indexOf("relationship_action_required:") === 0) {
-    return "Confirm an eligible trade relationship before proceeding with distributor procurement.";
-  }
-
-  if (value.indexOf("stock_confirmation_required:") === 0) {
-    return "Distributor stock availability requires confirmation.";
-  }
-
-  return value;
-
-}
-
-
-// ==========================================================================
-// HELPERS
-// ==========================================================================
-
-function escapeCartHtml(value) {
-
-  return String(value == null ? "" : value)
-
-    .replace(/&/g, "&amp;")
-
-    .replace(/</g, "&lt;")
-
-    .replace(/>/g, "&gt;")
-
-    .replace(/"/g, "&quot;")
-
-    .replace(/'/g, "&#039;");
-
-}
-
-
-function escapeCartAttr(value) {
-  return escapeCartHtml(value);
-}
-
-
-// ==========================================================================
-// LEGACY FUNCTION COMPATIBILITY
+// 39. INITIALISATION
 //
-// Old order/RFQ submission functions are intentionally not exposed.
-// This prevents existing UI code from accidentally creating orders
-// through the procurement basket.
+// No restoration occurs here.
 //
-// No submitCartGroupOrder() implementation.
-// No submitCartGroupWhatsApp() implementation.
-// No submitCartGroupContact() implementation.
-// ==========================================================================
-
-
-// ==========================================================================
-// INITIALISATION
-//
-// app.js loads LAST.
-//
-// cart.js must not restore a basket before authentication resolves.
-// app.js calls cartRestore(currentUser).
+// app.js loads LAST and calls cartRestore(currentUser).
 // ==========================================================================
 
 (function cartInit() {
 
-  if (typeof document === "undefined") return;
+  if (typeof document === "undefined") {
+    return;
+  }
+
 
   if (
     document.readyState === "complete" ||
@@ -2314,6 +3343,7 @@ function escapeCartAttr(value) {
       updateCartBadge();
 
     }, 0);
+
 
   } else {
 
@@ -2329,30 +3359,52 @@ function escapeCartAttr(value) {
 
 
 // ==========================================================================
-// GLOBAL EXPORTS
+// 40. GLOBAL EXPORTS
 // ==========================================================================
 
-window.cartRestore = cartRestore;
+window.cartRestore =
+  cartRestore;
 
-window.addToCart = addToCart;
+window.addToCart =
+  addToCart;
 
-window.setCartQty = setCartQty;
+window.setCartQty =
+  setCartQty;
 
-window.removeFromCart = removeFromCart;
+window.removeFromCart =
+  removeFromCart;
 
-window.clearCart = clearCart;
+window.clearCart =
+  clearCart;
 
-window.clearCartGroup = clearCartGroup;
+window.clearCartGroup =
+  clearCartGroup;
 
-window.updateCartBadge = updateCartBadge;
+window.updateCartBadge =
+  updateCartBadge;
 
-window.renderCart = renderCart;
+window.renderCart =
+  renderCart;
 
-window.getCartGroups = getCartGroups;
+window.getCartGroups =
+  getCartGroups;
 
-window.cartPersist = cartPersist;
+window.cartPersist =
+  cartPersist;
+
+window.cartTotalUnits =
+  cartTotalUnits;
+
+window.cartTotalLines =
+  cartTotalLines;
+
+window.cartGetPriceVerification =
+  cartGetPriceVerification;
+
+window.getCartEngineContext =
+  getCartEngineContext;
 
 
 console.log(
-  "[GoodsbarnX] cart.js loaded — V1.8.2.8 Procurement Intent Engine"
+  "[GoodsbarnX] cart.js loaded — V1.8.2.9 Procurement Intent Engine"
 );
