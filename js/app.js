@@ -1,41 +1,35 @@
 // ==========================================================================
 // GoodsbarnX — app.js
 // Global state declarations + application initialization.
-// Plain global script. Loads LAST (Canon §10).
+// Plain global script. Loads LAST.
 //
-// V1.8.2.8 — Procurement Basket Integration Boundary.
+// V1.8.2.8.1 — Procurement Basket Integration Hardening.
 //
-// RETAINED:
-//   - V1.8.2.7 login remediation.
-//   - app.js is sole owner of selectedSignupRole.
-//   - app.js is sole owner of currentUser.
-//   - app.js is sole owner of cart.
-//   - showAppShell() authentication boundary.
-//   - auth-booting veil protection.
+// OWNERSHIP:
+//   app.js owns currentUser.
+//   app.js owns selectedSignupRole.
+//   app.js owns cart.
+//   cart.js owns basket logic and persistence.
+//
+// PRESERVED:
+//   - Existing application state.
+//   - Login remediation.
+//   - Authentication shell boundary.
 //   - Supabase connectivity diagnostic.
 //   - Default screen-loader safety net.
-//   - Existing global application state.
+//   - Existing screen ownership.
 //
-// PROCUREMENT BASKET CHANGES:
-//   - Removes eager, unscoped legacy cart restoration.
-//   - Exposes controlled cart getter/setter bridges.
-//   - Restores basket only after authentication resolution.
-//   - Re-restores basket after authentication state changes.
-//   - Updates badge after basket restoration.
-//   - Delegates account/guest storage isolation to cart.js.
-//
-// IMPORTANT:
-//   cart.js must implement cartRestore(user).
-//   app.js does not implement basket persistence, migration,
-//   hashing, integrity verification, or commercial logic.
+// BASKET BOUNDARY:
+//   - No unscoped localStorage restoration.
+//   - Restore only after authentication resolution.
+//   - Account/guest isolation delegated to cart.js.
+//   - Prevent stale asynchronous restores from winning.
+//   - Refresh badge after successful restoration.
 // ==========================================================================
 
 
 // --------------------------------------------------------------------------
 // GLOBAL APPLICATION STATE
-//
-// Declared once, at file scope.
-// Other modules must not redeclare these identifiers.
 // --------------------------------------------------------------------------
 
 let selectedSignupRole = "buyer";
@@ -61,13 +55,6 @@ let disputeTargetName = "";
 
 // --------------------------------------------------------------------------
 // CART OWNERSHIP
-//
-// app.js owns the cart array.
-// cart.js accesses it through these controlled bridges.
-//
-// Do not restore goodsbarnx_cart here.
-// Do not read an unscoped legacy basket here.
-// Do not redeclare `cart` in cart.js.
 // --------------------------------------------------------------------------
 
 let cart = [];
@@ -77,9 +64,11 @@ window.goodsbarnxGetCart = function () {
 };
 
 window.goodsbarnxSetCart = function (nextCart) {
+
   if (!Array.isArray(nextCart)) {
+
     console.error(
-      "[GoodsbarnX/app] Refused invalid cart state. Expected an array."
+      "[GoodsbarnX/app] Refused invalid cart state."
     );
 
     return false;
@@ -92,35 +81,47 @@ window.goodsbarnxSetCart = function (nextCart) {
 
 
 // --------------------------------------------------------------------------
-// CART RESTORATION BOUNDARY
+// BASKET RESTORATION
 //
-// cart.js owns the implementation of cartRestore(user).
+// Prevent overlapping asynchronous restoration requests.
 //
-// currentUser is:
-//   - authenticated user object when signed in;
-//   - null when operating as a guest.
+// Each request receives a sequence number.
+// Only the latest request is allowed to complete the UI refresh.
 //
-// This function does not determine account identity or principal identity.
-// Those responsibilities belong to cart.js.
+// cart.js must expose window.cartRestore.
 // --------------------------------------------------------------------------
 
+let basketRestoreSequence = 0;
+
 async function restoreProcurementBasket(user) {
-  if (typeof cartRestore !== "function") {
+
+  const sequence = ++basketRestoreSequence;
+
+  if (typeof window.cartRestore !== "function") {
+
     console.warn(
       "[GoodsbarnX/app] cartRestore() unavailable. " +
-      "Procurement basket restoration deferred until cart.js loads."
+      "Basket restoration deferred."
     );
 
     return false;
   }
 
   try {
-    await cartRestore(user || null);
+
+    await window.cartRestore(user || null);
+
+    // A newer authentication event has superseded this request.
+    if (sequence !== basketRestoreSequence) {
+      return false;
+    }
+
     return true;
 
   } catch (error) {
+
     console.error(
-      "[GoodsbarnX/app] Procurement basket restoration failed:",
+      "[GoodsbarnX/app] Basket restoration failed:",
       error
     );
 
@@ -131,16 +132,16 @@ async function restoreProcurementBasket(user) {
 
 // --------------------------------------------------------------------------
 // GREETING
-//
-// app.js owns this function.
 // --------------------------------------------------------------------------
 
 function updateGreeting() {
+
   const el = document.getElementById("greeting-name");
 
   if (!el) return;
 
   if (currentUser) {
+
     const displayName =
       currentUser.business_name ||
       currentUser.full_name ||
@@ -149,7 +150,9 @@ function updateGreeting() {
     el.textContent = displayName;
 
   } else {
+
     el.textContent = "User";
+
   }
 }
 
@@ -157,69 +160,59 @@ function updateGreeting() {
 // --------------------------------------------------------------------------
 // AUTH STATE LISTENER
 //
-// auth.js dispatches "auth-state-changed" after authentication resolution.
+// auth.js must update currentUser before dispatching this event.
 //
-// The basket must follow the resolved account identity:
-//
-//   Account A -> Account A basket
-//   Account B -> Account B basket
-//   Logout    -> Guest basket
-//
-// Badge refresh happens after restoration, not before.
-//
-// cartRestore() must safely handle repeated calls.
+// Account A -> Account A basket
+// Account B -> Account B basket
+// Logout    -> Guest basket
 // --------------------------------------------------------------------------
 
-window.addEventListener("auth-state-changed", async function () {
+window.addEventListener(
+  "auth-state-changed",
+  async function () {
 
-  updateGreeting();
+    updateGreeting();
 
-  const restored = await restoreProcurementBasket(currentUser);
+    const restored =
+      await restoreProcurementBasket(currentUser);
 
-  if (restored && typeof updateCartBadge === "function") {
-    try {
-      updateCartBadge();
+    if (!restored) return;
 
-    } catch (error) {
-      console.warn(
-        "[GoodsbarnX/app] Cart badge refresh failed:",
-        error
-      );
+    if (typeof window.updateCartBadge === "function") {
+
+      try {
+
+        window.updateCartBadge();
+
+      } catch (error) {
+
+        console.warn(
+          "[GoodsbarnX/app] Cart badge refresh failed:",
+          error
+        );
+
+      }
+
     }
-  }
 
-});
+  }
+);
 
 
 // --------------------------------------------------------------------------
 // APPLICATION INITIALIZATION
-//
-// Order:
-//
-//   1. Resolve current user.
-//   2. Restore the correct guest/account basket.
-//   3. Reveal app shell if authenticated.
-//   4. Update greeting.
-//   5. Confirm Supabase connectivity.
-//   6. Load distributors and buyers.
-//   7. Update cart badge.
-//   8. Register default screen loaders.
-//
-// Authentication resolution remains the single auth boundary.
-//
-// The auth screen is always un-veiled in finally.
 // --------------------------------------------------------------------------
 
 (async function initializeGoodsbarnX() {
 
   console.log(
-    "[GoodsbarnX] initializing — V1.8.2.8 Procurement Basket Boundary"
+    "[GoodsbarnX] Initializing — V1.8.2.8.1"
   );
 
   try {
 
     // ----------------------------------------------------------------------
-    // 1. AUTHENTICATION RESOLUTION
+    // 1. RESOLVE AUTHENTICATION
     // ----------------------------------------------------------------------
 
     try {
@@ -229,7 +222,7 @@ window.addEventListener("auth-state-changed", async function () {
     } catch (error) {
 
       console.error(
-        "[GoodsbarnX] auth resolution failed:",
+        "[GoodsbarnX] Authentication resolution failed:",
         error
       );
 
@@ -237,15 +230,7 @@ window.addEventListener("auth-state-changed", async function () {
 
 
     // ----------------------------------------------------------------------
-    // 2. RESTORE CORRECT PROCUREMENT BASKET
-    //
-    // This happens only after loadCurrentUser() settles.
-    //
-    // cart.js determines whether to restore:
-    //   - authenticated account scope;
-    //   - guest scope.
-    //
-    // Legacy unscoped data is not automatically attributed here.
+    // 2. RESTORE AUTHENTICATED OR GUEST BASKET
     // ----------------------------------------------------------------------
 
     await restoreProcurementBasket(currentUser);
@@ -263,15 +248,16 @@ window.addEventListener("auth-state-changed", async function () {
 
       } else {
 
-        // auth.js unavailable: prevent a valid session from being stranded.
-
         document.body.classList.remove(
           "auth-active",
           "auth-booting"
         );
 
-        const authShell = document.getElementById("auth-shell");
-        const app = document.getElementById("app");
+        const authShell =
+          document.getElementById("auth-shell");
+
+        const app =
+          document.getElementById("app");
 
         if (authShell) {
           authShell.style.display = "none";
@@ -284,8 +270,6 @@ window.addEventListener("auth-state-changed", async function () {
       }
 
     } else {
-
-      // Not authenticated: ensure auth screen is visible.
 
       document.body.classList.remove("auth-booting");
 
@@ -300,7 +284,7 @@ window.addEventListener("auth-state-changed", async function () {
 
 
     // ----------------------------------------------------------------------
-    // 5. SUPABASE CONNECTIVITY DIAGNOSTIC
+    // 5. SUPABASE CONNECTIVITY
     // ----------------------------------------------------------------------
 
     if (typeof testSupabaseConnection === "function") {
@@ -312,7 +296,7 @@ window.addEventListener("auth-state-changed", async function () {
       } catch (error) {
 
         console.error(
-          "[GoodsbarnX] Supabase connection test failed:",
+          "[GoodsbarnX] Supabase diagnostic failed:",
           error
         );
 
@@ -325,7 +309,9 @@ window.addEventListener("auth-state-changed", async function () {
     // 6. INITIAL MARKET DATA
     // ----------------------------------------------------------------------
 
-    if (typeof loadDistributorsAndBuyers === "function") {
+    if (
+      typeof loadDistributorsAndBuyers === "function"
+    ) {
 
       try {
 
@@ -334,7 +320,7 @@ window.addEventListener("auth-state-changed", async function () {
       } catch (error) {
 
         console.error(
-          "[GoodsbarnX] initial market load failed:",
+          "[GoodsbarnX] Initial market load failed:",
           error
         );
 
@@ -344,19 +330,19 @@ window.addEventListener("auth-state-changed", async function () {
 
 
     // ----------------------------------------------------------------------
-    // 7. CART BADGE
+    // 7. INITIAL BASKET BADGE
     // ----------------------------------------------------------------------
 
-    if (typeof updateCartBadge === "function") {
+    if (typeof window.updateCartBadge === "function") {
 
       try {
 
-        updateCartBadge();
+        window.updateCartBadge();
 
       } catch (error) {
 
         console.warn(
-          "[GoodsbarnX/app] Initial cart badge update failed:",
+          "[GoodsbarnX/app] Initial badge update failed:",
           error
         );
 
@@ -366,27 +352,25 @@ window.addEventListener("auth-state-changed", async function () {
 
 
     // ----------------------------------------------------------------------
-    // 8. DEFAULT SCREEN LOADERS
+    // 8. REGISTER DEFAULT SCREEN LOADERS
     // ----------------------------------------------------------------------
 
     registerDefaultScreenLoaders();
 
 
     console.log(
-      "[GoodsbarnX] initialized successfully"
+      "[GoodsbarnX] Initialization completed."
     );
 
 
   } catch (error) {
 
     console.error(
-      "[GoodsbarnX] initialization failed:",
+      "[GoodsbarnX] Initialization failed:",
       error
     );
 
   } finally {
-
-    // Never leave the auth screen veiled.
 
     document.body.classList.remove("auth-booting");
 
@@ -397,11 +381,6 @@ window.addEventListener("auth-state-changed", async function () {
 
 // --------------------------------------------------------------------------
 // DEFAULT SCREEN LOADERS
-//
-// Registered only if a feature module has not already registered
-// a loader for the same screen.
-//
-// Real feature modules retain ownership of their own loaders.
 // --------------------------------------------------------------------------
 
 function registerDefaultScreenLoaders() {
@@ -438,14 +417,12 @@ function registerDefaultScreenLoaders() {
 
   fallbacks.forEach(([screen, owner, fnName]) => {
 
-    // Preserve an existing feature-owned loader.
-
     if (getScreenLoader(screen)) return;
 
-
-    // Register actual function when available.
-
-    if (fnName && typeof window[fnName] === "function") {
+    if (
+      fnName &&
+      typeof window[fnName] === "function"
+    ) {
 
       registerScreenLoader(
         screen,
@@ -454,19 +431,19 @@ function registerDefaultScreenLoaders() {
 
     } else {
 
-      // Named fallback: never silently pretend the feature loaded.
+      registerScreenLoader(
+        screen,
+        function () {
 
-      registerScreenLoader(screen, function () {
+          console.warn(
+            "[GoodsbarnX/app] Fallback loader invoked: " +
+            screen +
+            ". Expected owner: " +
+            owner
+          );
 
-        console.warn(
-          "[GoodsbarnX/app] fallback loader for '" +
-          screen +
-          "' invoked; expected owner: " +
-          owner +
-          "."
-        );
-
-      });
+        }
+      );
 
     }
 
@@ -476,13 +453,18 @@ function registerDefaultScreenLoaders() {
 
 
 // --------------------------------------------------------------------------
-// EXPORTS
+// GLOBAL EXPORTS
 // --------------------------------------------------------------------------
 
 window.updateGreeting = updateGreeting;
+
+window.restoreProcurementBasket =
+  restoreProcurementBasket;
 
 window.registerDefaultScreenLoaders =
   registerDefaultScreenLoaders;
 
 
-console.log("[GoodsbarnX] app.js loaded.");
+console.log(
+  "[GoodsbarnX] app.js loaded — V1.8.2.8.1"
+);
